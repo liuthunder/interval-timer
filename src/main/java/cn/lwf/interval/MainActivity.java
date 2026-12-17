@@ -563,7 +563,9 @@ public class MainActivity extends Activity {
             canvas.drawCircle(x,y,r,p);p.setColor(white);p.setStrokeCap(Paint.Cap.ROUND);
             canvas.drawArc(x-r,y-r,x+r,y+r,-90,360*ratio,false,p);
             p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(r*.13f);canvas.drawText(topText,x,y-r*.46f,p);
+            p.setTextSize(r*.13f);
+            if(p.measureText(topText)>r*1.65f)p.setTextSize(p.getTextSize()*r*1.65f/p.measureText(topText));
+            canvas.drawText(topText,x,y-r*.46f,p);
             p.setTextSize(r*.60f);if(p.measureText(digits)>r*1.7f)p.setTextSize(p.getTextSize()*r*1.7f/p.measureText(digits));
             canvas.drawText(digits,x,y+r*.18f,p);
             p.setTextSize(r*.18f);canvas.drawText(bottomText,x,y+r*.59f,p);
@@ -625,7 +627,7 @@ public class MainActivity extends Activity {
         remaining.setText("◷  "+clock(Math.max(0,total-sec)));
         ratio=done?1:!started?0:1-(x.end*1000-ms)/(1000f*x.duration);
         topText=!started?"总时长":done?"训练完成":plan.stageTitle(x);
-        if(topText.length()>12)topText=topText.substring(0,11)+"…";
+        
         digits=clock(!started?total:done?0:x.end-sec);
         bottomText=!started?"准备":done?"完成":Routine.labels[x.type];
         if(bottomText.length()>9)bottomText=bottomText.substring(0,8)+"…";

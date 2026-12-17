@@ -23,6 +23,7 @@ class Routine {
         return x.type==1?stageTitle(x):x.title();
     }
     String stageTitle(Position x){
+        if(x.type==0)return x.stage.fullName();
         if(!x.stage.alternate)return x.stage.name;
         int before=x.rep-1;
         return (before&1)==0?x.stage.first:x.stage.second;
