@@ -144,7 +144,7 @@ public class MainActivity extends Activity {
     }
     String clock(int s){return String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);}
     Plan read(boolean save){
-        int[] a=new int[4];
+        int[] a=new int[inputs.length];
         SharedPreferences.Editor editor=prefs.edit();
         for(int i=0;i<6;i++){
             try{a[i]=Integer.parseInt(inputs[i].getText().toString());}
