@@ -5,7 +5,8 @@ import java.util.*;
 class Routine {
     static class Stage {
         String name;
-        boolean enabled=true;
+        boolean enabled=true, alternate;
+        String first="左侧",second="右侧";
         int[] v;
         Stage(String name,int... v){this.name=name;this.v=v;}
         long seconds(){
@@ -13,16 +14,10 @@ class Routine {
         }
     }
     String name;
-    boolean alternate;
-    String first="左侧",second="右侧";
     String spoken(Position x){
-        if(!alternate||x.type!=1)return x.title();
+        if(!x.stage.alternate||x.type!=1)return x.title();
         long before=(long)(x.group-1)*x.stage.v[3]+x.rep-1;
-        for(int i=0;i<x.stageIndex;i++){
-            Stage s=stages.get(i);
-            if(s.enabled)before+=(long)s.v[3]*s.v[4];
-        }
-        return (before&1)==0?first:second;
+        return (before&1)==0?x.stage.first:x.stage.second;
     }
     ArrayList<Stage> stages=new ArrayList<>();
     Routine(String name,Stage... data){this.name=name;Collections.addAll(stages,data);}

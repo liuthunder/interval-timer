@@ -23,7 +23,7 @@ class PlanTest {
         b.enabled=false;assert p.total()==576;
         a.enabled=false;assert p.total()==0 && p.at(0)==null;
         Routine alt=new Routine("alt",new Stage("hold",0,10,5,5,1,0,0));
-        alt.alternate=true;alt.first="L";alt.second="R";
+        Stage hold=alt.stages.get(0);hold.alternate=true;hold.first="L";hold.second="R";
         assert alt.total()==70;
         String order="";
         for(long t=0;t<alt.total();){
@@ -33,8 +33,11 @@ class PlanTest {
         }
         assert order.equals("LRLRL");
         alt.stages.add(new Stage("side",0,10,0,1,2,0,0));
-        assert alt.spoken(alt.at(70)).equals("R") && alt.spoken(alt.at(80)).equals("L");
-        alt.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
+        assert alt.spoken(alt.at(70)).equals("side");
+        Stage side=alt.stages.get(1);
+        side.alternate=true;side.first="A";side.second="B";
+        assert alt.spoken(alt.at(70)).equals("A") && alt.spoken(alt.at(80)).equals("B");
+        hold.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
         System.out.println("Routine tests passed");
     }
 }

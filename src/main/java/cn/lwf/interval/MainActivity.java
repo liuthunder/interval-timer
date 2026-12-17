@@ -66,11 +66,11 @@ public class MainActivity extends Activity {
         e.setHint("请输入名称");p.addView(e,-1,dp(54));return e;
     }
     JSONArray encode(Routine r){
-        JSONArray a=new JSONArray().put(r.name).put(r.alternate).put(r.first).put(r.second);
+        JSONArray a=new JSONArray().put(r.name);
         for(Stage s:r.stages){
             JSONArray b=new JSONArray().put(s.name).put(s.enabled);
             for(int n:s.v)b.put(n);
-            a.put(b);
+            a.put(b.put(s.alternate).put(s.first).put(s.second));
         }
         return a;
     }
@@ -78,12 +78,18 @@ public class MainActivity extends Activity {
         Routine r=new Routine(a.getString(0));
         int begin=1;
         if(a.opt(1) instanceof Boolean){
-            r.alternate=a.getBoolean(1);r.first=a.getString(2);r.second=a.getString(3);begin=4;
+            begin=4; // v2.2 stored alternation on the plan
         }
         for(int j=begin;j<a.length();j++){
             JSONArray b=a.getJSONArray(j);int[] v=new int[7];
             for(int i=0;i<7;i++)v[i]=b.getInt(i+2);
-            Stage s=new Stage(b.getString(0),v);s.enabled=b.getBoolean(1);r.stages.add(s);
+            Stage s=new Stage(b.getString(0),v);s.enabled=b.getBoolean(1);
+            if(b.length()>=12){
+                s.alternate=b.getBoolean(9);s.first=b.getString(10);s.second=b.getString(11);
+            }else if(begin==4){
+                s.alternate=a.getBoolean(1);s.first=a.getString(2);s.second=a.getString(3);
+            }
+            r.stages.add(s);
         }
         return r;
     }
@@ -242,22 +248,7 @@ public class MainActivity extends Activity {
         screen("编辑计划",1);
         LinearLayout title=line(body,false,60);
         EditText name=input(title,draft.name);weight(name,1);
-        CheckBox alternate=new CheckBox(this);alternate.setText("左右交替");
-        alternate.setTextColor(ink);alternate.setChecked(draft.alternate);
-        body.addView(alternate,-1,dp(48));
-        LinearLayout fields=line(body,false,60);
-        EditText first=input(fields,draft.first),second=input(fields,draft.second);
-        first.setHint("第一个名称");second.setHint("第二个名称");
-        first.setContentDescription("单数次播报名称");second.setContentDescription("双数次播报名称");
-        weight(first,1);weight(second,1);
-        fields.setVisibility(draft.alternate?View.VISIBLE:View.GONE);
-        alternate.setOnCheckedChangeListener((v,on)->fields.setVisibility(on?View.VISIBLE:View.GONE));
-        Runnable capture=()->{
-            draft.name=name.getText().toString().trim();
-            draft.alternate=alternate.isChecked();
-            draft.first=first.getText().toString().trim();
-            draft.second=second.getText().toString().trim();
-        };
+        Runnable capture=()->draft.name=name.getText().toString().trim();
         if(editing>=0)action(title,"删除",ink,()->{
             if(plans.size()==1){msg("至少保留一个计划");return;}
             ask("删除整个计划？",()->{
@@ -286,9 +277,6 @@ public class MainActivity extends Activity {
         weight(pill(nav,"＋ 添加阶段",()->{capture.run();stage(-1);}),1);
         weight(action(nav,"保存计划",green,()->{
             capture.run();
-            if(draft.alternate&&(draft.first.isEmpty()||draft.second.isEmpty())){
-                msg("请填写两个交替播报名称");return;
-            }
             if(draft.name.isEmpty()||draft.total()==0){msg("请填写计划名称并启用至少一个阶段");return;}
             Runnable commit=()->{
                 if(editing<0)plans.add(draft);else plans.set(editing,draft);
@@ -302,6 +290,16 @@ public class MainActivity extends Activity {
         screen("编辑阶段",2);
         Stage s=index<0?new Stage("",5,30,10,8,1,30,0):draft.stages.get(index);
         int[] a=s.v.clone();EditText name=input(body,s.name);
+        CheckBox alternate=new CheckBox(this);alternate.setText("左右交替");
+        alternate.setTextColor(ink);alternate.setChecked(s.alternate);
+        body.addView(alternate,-1,dp(48));
+        LinearLayout fields=line(body,false,60);
+        EditText first=input(fields,s.first),second=input(fields,s.second);
+        first.setHint("第一个名称");second.setHint("第二个名称");
+        first.setContentDescription("单数次播报名称");second.setContentDescription("双数次播报名称");
+        weight(first,1);weight(second,1);
+        fields.setVisibility(s.alternate?View.VISIBLE:View.GONE);
+        alternate.setOnCheckedChangeListener((v,on)->fields.setVisibility(on?View.VISIBLE:View.GONE));
         String[] titles={"准备时间","锻炼时间","休息","次数","组数","组间休息","阶段间休息"};
         int[] colors={0xffe4f2ff,0xffffede7,0xffdefbed,0xffe8edff,0xffededf0,0xfff0fccd,0xffdef9f3};
         for(int i=0;i<7;i++){
@@ -312,17 +310,17 @@ public class MainActivity extends Activity {
             TextView value=txt(row,count?""+a[i]:clock(a[i]),18,ink);
             c.setOnClickListener(v->{
                 LinearLayout picks=new LinearLayout(this);picks.setGravity(Gravity.CENTER);
-                NumberPicker first=new NumberPicker(this),second=new NumberPicker(this);
-                first.setMinValue(count||j==1?1:0);first.setMaxValue(count?999:3600);
-                if(!count){first.setMinValue(0);first.setMaxValue(60);}
-                first.setValue(count?a[j]:a[j]/60);picks.addView(first);
+                NumberPicker majorPicker=new NumberPicker(this),minorPicker=new NumberPicker(this);
+                majorPicker.setMinValue(count||j==1?1:0);majorPicker.setMaxValue(count?999:3600);
+                if(!count){majorPicker.setMinValue(0);majorPicker.setMaxValue(60);}
+                majorPicker.setValue(count?a[j]:a[j]/60);picks.addView(majorPicker);
                 if(!count){
-                    txt(picks,"分",16,ink);second.setMaxValue(59);second.setValue(a[j]%60);
-                    picks.addView(second);txt(picks,"秒",16,ink);
+                    txt(picks,"分",16,ink);minorPicker.setMaxValue(59);minorPicker.setValue(a[j]%60);
+                    picks.addView(minorPicker);txt(picks,"秒",16,ink);
                 }
                 new AlertDialog.Builder(this).setTitle(titles[j]).setView(picks).setNegativeButton("取消",null)
                     .setPositiveButton("确定",(d,k)->{
-                        picks.clearFocus();a[j]=count?first.getValue():Math.max(j==1?1:0,first.getValue()*60+second.getValue());
+                        picks.clearFocus();a[j]=count?majorPicker.getValue():Math.max(j==1?1:0,majorPicker.getValue()*60+minorPicker.getValue());
                         value.setText(count?""+a[j]:clock(a[j]));
                     }).show();
             });
@@ -331,6 +329,12 @@ public class MainActivity extends Activity {
             String n=name.getText().toString().trim();
             if(n.isEmpty()){msg("请填写阶段名称");return;}
             Stage result=new Stage(n,a);result.enabled=s.enabled;
+            result.alternate=alternate.isChecked();
+            result.first=first.getText().toString().trim();
+            result.second=second.getText().toString().trim();
+            if(result.alternate&&(result.first.isEmpty()||result.second.isEmpty())){
+                msg("请填写两个交替播报名称");return;
+            }
             if(index<0)draft.stages.add(result);else draft.stages.set(index,result);
             edit();
         }),1);
@@ -535,7 +539,7 @@ public class MainActivity extends Activity {
         topText=!started?"总时长":done?"训练完成":x.stage.name;
         if(topText.length()>12)topText=topText.substring(0,11)+"…";
         digits=clock(!started?total:done?0:x.end-sec);
-        bottomText=!started?"准备":done?"完成":plan.alternate&&x.type==1?plan.spoken(x):Routine.labels[x.type];
+        bottomText=!started?"准备":done?"完成":x.stage.alternate&&x.type==1?plan.spoken(x):Routine.labels[x.type];
         if(bottomText.length()>9)bottomText=bottomText.substring(0,8)+"…";
         play.setText(running?"Ⅱ\n暂停":!started?"▶\n开始":done?"▶\n重来":"▶\n继续");
         dial.setContentDescription(topText+" "+digits+" "+bottomText);dial.invalidate();
