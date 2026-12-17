@@ -198,22 +198,37 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_DOWN:
                     scroll=(ScrollView)body.getParent();
                     v.getParent().requestDisallowInterceptTouchEvent(true);
-                    initialScroll=scroll.getScrollY();start=raw;active=true;
+                    initialScroll=scroll.getScrollY();start=raw;target=original;active=true;
                     item.setElevation(dp(9));item.setAlpha(.91f);h.post(autoScroll);break;
                 case MotionEvent.ACTION_MOVE:
                     if(active)update();break;
                 case MotionEvent.ACTION_CANCEL:
                 case MotionEvent.ACTION_UP:
-                    active=false;h.removeCallbacks(autoScroll);
-                    v.getParent().requestDisallowInterceptTouchEvent(false);
-                    if(e.getActionMasked()==MotionEvent.ACTION_UP&&target!=original){
-                        plans.remove(original);plans.add(target,moving);
-                        selected=plans.indexOf(plan);save();
+                    if(!active)break;
+                    active=false;
+                    h.removeCallbacks(autoScroll);
+                    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(false);
+                    if(item.getParent()!=body)break;
+                    item.setElevation(0);item.setAlpha(1f);
+                    for(int i=0;i<plans.size();i++)body.getChildAt(i+1).setTranslationY(0);
+                    if(e.getActionMasked()==MotionEvent.ACTION_UP && target!=original){
+                        final int destination=target;
+                        final LinearLayout listBody=body;
+                        // Wait for Android to finish dispatching UP before replacing any views.
+                        root.post(()->{
+                            if(body!=listBody || !listBody.isAttachedToWindow()
+                                    || plans.indexOf(moving)!=original)return;
+                            int offset=scroll.getScrollY();
+                            plans.remove(original);
+                            plans.add(destination,moving);
+                            selected=plans.indexOf(plan);
+                            save();
+                            show(2);
+                            ScrollView fresh=(ScrollView)body.getParent();
+                            fresh.post(()->fresh.scrollTo(0,offset));
+                        });
                     }
-                    int offset=scroll.getScrollY();
-                    show(2);
-                    ScrollView fresh=(ScrollView)body.getParent();
-                    fresh.post(()->fresh.scrollTo(0,offset));break;
+                    break;
             }
             return true;
         }
