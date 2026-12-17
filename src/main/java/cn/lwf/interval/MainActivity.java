@@ -4,220 +4,460 @@ import android.app.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.content.SharedPreferences;
-import android.speech.tts.TextToSpeech;
+import android.content.*;
+import android.media.*;
+import android.speech.tts.*;
 import android.text.*;
-import java.util.Locale;
+import java.util.*;
+import org.json.*;
+import cn.lwf.interval.Routine.*;
 
 public class MainActivity extends Activity {
-    static final int BG=0xff176bb2, PANEL=0xff1b2b37, GREEN=0xff73efbc, WHITE=0xffeff6ff, DIM=0xffaec3d1;
-    final Handler handler=new Handler(Looper.getMainLooper());
-    final EditText[] inputs=new EditText[6];
-    LinearLayout body,settings;
-    ScrollView scroll;
-    TextView stage,time,next,status,start,reset;
-    Dial progress;
-    class Dial extends View {
-        int max=1,value;
-        final android.graphics.Paint pen=new android.graphics.Paint(1);
-        Dial(){super(MainActivity.this);pen.setStyle(android.graphics.Paint.Style.STROKE);
-            pen.setStrokeWidth(dp(8));pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);}
-        void setMax(int m){max=m;}
-        int getMax(){return max;}
-        void setProgress(int v){value=v;invalidate();}
-        protected void onDraw(android.graphics.Canvas c){
-            float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-dp(8);
-            pen.setColor(0x40ffffff);c.drawCircle(x,y,r,pen);
-            pen.setColor(WHITE);c.drawArc(x-r,y-r,x+r,y+r,-90,360f*value/max,false,pen);
+    final int white=Color.WHITE, ink=0xff172532, gray=0xff697681, green=0xff06ba65,
+        blue=0xff62b3fa, paper=0xfff5f6f7;
+    SharedPreferences db;
+    ArrayList<Routine> plans=new ArrayList<>();
+    Routine plan,draft;
+    LinearLayout root,body,nav;
+    int tab=1,page=0,editing,selected;
+    boolean sorting,running,started;
+    long elapsed,since,total;
+    Handler h=new Handler(Looper.getMainLooper());
+    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    void shape(View v,int color,int radius,int stroke){
+        GradientDrawable b=new GradientDrawable();b.setColor(color);b.setCornerRadius(dp(radius));
+        if(stroke!=0)b.setStroke(dp(1),stroke);v.setBackground(b);
+    }
+    LinearLayout line(LinearLayout p,boolean vertical,int height){
+        LinearLayout r=new LinearLayout(this);r.setOrientation(vertical?1:0);
+        r.setGravity(Gravity.CENTER_VERTICAL);p.addView(r,-1,height<0?height:dp(height));return r;
+    }
+    void weight(View v,float w){
+        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();
+        if(((LinearLayout)v.getParent()).getOrientation()==0)lp.width=0;else lp.height=0;
+        lp.weight=w;v.setLayoutParams(lp);
+    }
+    TextView txt(LinearLayout p,String s,int size,int color){
+        TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);
+        v.setGravity(Gravity.CENTER);v.setPadding(dp(5),dp(5),dp(5),dp(5));
+        p.addView(v,p.getOrientation()==1?-1:-2,-2);return v;
+    }
+    TextView left(LinearLayout p,String s){
+        TextView v=txt(p,s,16,ink);v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);weight(v,1);return v;
+    }
+    TextView action(LinearLayout p,String s,int color,Runnable run){
+        TextView v=txt(p,s,16,color);v.setMinHeight(dp(44));v.setOnClickListener(x->run.run());return v;
+    }
+    TextView pill(LinearLayout p,String s,Runnable run){
+        TextView v=action(p,s,white,run);shape(v,green,28,0);v.setPadding(dp(16),0,dp(16),0);return v;
+    }
+    LinearLayout card(){
+        LinearLayout c=line(body,true,-2);shape(c,white,14,0);c.setPadding(dp(12),dp(6),dp(12),dp(6));
+        ((LinearLayout.LayoutParams)c.getLayoutParams()).bottomMargin=dp(12);return c;
+    }
+    void msg(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    void ask(String s,Runnable r){new AlertDialog.Builder(this).setMessage(s).setNegativeButton("取消",null)
+        .setPositiveButton("确定",(a,b)->r.run()).show();}
+    EditText input(LinearLayout p,String s){
+        EditText e=new EditText(this);e.setSingleLine();e.setText(s);e.setTextColor(ink);
+        e.setFilters(new InputFilter.LengthFilter[]{new InputFilter.LengthFilter(40)});
+        e.setHint("请输入名称");p.addView(e,-1,dp(54));return e;
+    }
+    JSONArray encode(Routine r){
+        JSONArray a=new JSONArray().put(r.name);
+        for(Stage s:r.stages){
+            JSONArray b=new JSONArray().put(s.name).put(s.enabled);
+            for(int n:s.v)b.put(n);
+            a.put(b);
+        }
+        return a;
+    }
+    Routine decode(JSONArray a)throws JSONException{
+        Routine r=new Routine(a.getString(0));
+        for(int j=1;j<a.length();j++){
+            JSONArray b=a.getJSONArray(j);int[] v=new int[7];
+            for(int i=0;i<7;i++)v[i]=b.getInt(i+2);
+            Stage s=new Stage(b.getString(0),v);s.enabled=b.getBoolean(1);r.stages.add(s);
+        }
+        return r;
+    }
+    void save(){
+        JSONArray a=new JSONArray();for(Routine r:plans)a.put(encode(r));
+        db.edit().putString("plans",a.toString()).putInt("selected",selected).apply();
+    }
+    Routine sample(String n){return new Routine(n,new Stage(n,0,10,8,10,3,30,0));}
+    void load(){
+        try{
+            JSONArray a=new JSONArray(db.getString("plans","[]"));
+            for(int i=0;i<a.length();i++)plans.add(decode(a.getJSONArray(i)));
+        }catch(JSONException e){msg("本地计划读取失败");}
+        if(plans.isEmpty()){
+            plans.add(new Routine("示例-单阶段",new Stage("训练",5,30,10,8,1,0,0)));
+            plans.add(new Routine("示例-多阶段",new Stage("热身",5,20,0,1,1,0,10),
+                new Stage("开合跳",0,30,10,4,2,30,0)));
+            plans.add(sample("抱腿"));selected=2;
+            if(db.contains("v0")){
+                int[] v={5,30,10,8,1,30,0};
+                for(int i=0;i<6;i++)v[i]=db.getInt("v"+i,v[i]);
+                Routine old=new Routine("旧版设置");
+                for(String n:db.getString("names","训练").split("[,，、]",-1))
+                    old.stages.add(new Stage(n.trim().isEmpty()?"训练":n.trim(),v.clone()));
+                plans.add(old);
+            }
+            save();
+        }else selected=Math.max(0,Math.min(plans.size()-1,db.getInt("selected",0)));
+        plan=plans.get(selected);
+    }
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);setVolumeControlStream(AudioManager.STREAM_MUSIC);db=getSharedPreferences("timer",0);load();
+        root=new LinearLayout(this);root.setOrientation(1);setContentView(root);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        show(1);
+    }
+    void screen(String title,int level){
+        page=level;root.setPadding(0,0,0,0);root.removeAllViews();root.setBackgroundColor(paper);
+        getWindow().setStatusBarColor(ink);getWindow().setNavigationBarColor(ink);
+        LinearLayout top=line(root,false,50);top.setBackgroundColor(white);
+        if(level>0)action(top,"  ‹ 返回",ink,()->onBackPressed());
+        TextView t=txt(top,title,18,ink);t.setTypeface(Typeface.DEFAULT_BOLD);weight(t,1);
+        if(level>0)txt(top,"　　　　",16,ink);
+        ScrollView scroll=new ScrollView(this);root.addView(scroll,-1,0);weight(scroll,1);
+        body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
+        body.setPadding(dp(15),dp(16),dp(15),dp(12));
+        nav=line(root,false,68);nav.setPadding(dp(12),0,dp(12),0);
+    }
+    void tabs(){
+        String[] names={"⚙\n设置","◷\n开始","☷\n预设"};
+        for(int i=0;i<3;i++){
+            final int k=i;
+            TextView v=action(nav,names[i],i==tab?ink:tab==1?0x990e3859:0xff939aa1,()->show(k));
+            v.setTextSize(17);weight(v,1);
         }
     }
-    EditText names;
-    Switch voice;
-    SharedPreferences prefs;
-    TextToSpeech tts;
-    boolean ready,running,warned;
-    Plan plan;
-    int index,rounds,last,groups;
-    long deadline,left;
-    int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
-    void box(View v,int color){
-        GradientDrawable d=new GradientDrawable();
-        d.setCornerRadius(dp(16)); d.setColor(color); v.setBackground(d);
+    void show(int which){
+        tab=which;page=0;
+        if(which==1)timer();
+        else if(which==0)settings();
+        else list();
+        tabs();
     }
-    LinearLayout row(LinearLayout parent){
-        LinearLayout r=new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        parent.addView(r,-1,-2); return r;
+    @Override public void onBackPressed(){
+        if(page==2)edit();
+        else if(page==1)ask("放弃未保存的修改？",()->show(2));
+        else if(tab!=1)show(1);
+        else moveTaskToBack(true);
     }
-    TextView label(LinearLayout p,String s,int size,int color){
-        TextView v=new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(color);
-        v.setGravity(Gravity.CENTER); v.setPadding(dp(4),dp(7),dp(4),dp(7));
-        if(p.getOrientation()==0)p.addView(v,new LinearLayout.LayoutParams(0,-2,1));
-        else p.addView(v,-1,-2);
-        return v;
-    }
-    TextView button(LinearLayout p,String s,int bg,View.OnClickListener listener){
-        TextView v=label(p,s,18,bg==GREEN?BG:WHITE); box(v,bg);
-        v.setMinHeight(dp(52)); v.setOnClickListener(listener); v.setFocusable(true);return v;
-    }
-    EditText field(String value,int max){
-        EditText e=new EditText(this); e.setSingleLine(); e.setTextColor(GREEN);
-        e.setGravity(Gravity.CENTER); e.setSelectAllOnFocus(true);
-        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
-        e.setText(value);return e;
-    }
-    @Override public void onCreate(Bundle state){
-        super.onCreate(state);
-        getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        prefs=getSharedPreferences("timer",0);
-        scroll=new ScrollView(this); scroll.setBackgroundColor(BG);
-        body=new LinearLayout(this); body.setOrientation(1);
-        body.setPadding(dp(20),dp(16),dp(20),dp(24));scroll.addView(body);
-        setContentView(scroll);
-        label(body,"间 歇 计 时 器",16,DIM);
-        stage=label(body,"准备开始",24,GREEN);
-        FrameLayout ring=new FrameLayout(this);
-        body.addView(ring,-1,dp(230));
-        progress=new Dial();ring.addView(progress,-1,-1);
-        time=new TextView(this);time.setTextSize(50);time.setGravity(Gravity.CENTER);
-        time.setTextColor(WHITE);time.setTypeface(android.graphics.Typeface.MONOSPACE);
-        ring.addView(time,-1,-1);
-        next=label(body,"",16,DIM);
-        LinearLayout actions=row(body);
-        start=button(actions,"开始",GREEN,v->toggle());
-        actions.addView(new View(this),dp(12),1);
-        reset=button(actions,"重置",PANEL,v->idle());
-        actions.addView(new View(this),dp(12),1);
-        button(actions,"跳过",PANEL,v->{
-            if(plan==null || index>=plan.steps.size())return;
-            if(tts!=null)tts.stop();
-            if(running){handler.removeCallbacks(tick);deadline=now();tick.run();}
-            else {left=0;toggle();}
-        });
-        settings=new LinearLayout(this); settings.setOrientation(1);
-        body.addView(settings,-1,-2);
-        label(settings,"训练设置",16,DIM);
-        button(settings,"抱腿预设   ·   3 组 × 10 次",PANEL,v->{
-            int[] preset={0,10,8,10,3,30};
-            for(int j=0;j<6;j++)inputs[j].setText(""+preset[j]);
-            names.setText("抱腿");preview();
-        });
-        String[] labels={"准备（秒）","训练（秒）","次间休息（秒）","每组次数","组数","组间休息（秒）"};
-        int[] defaults={5,30,10,8,1,30};
-        for(int i=0;i<6;i++){
-            LinearLayout line=row(settings);
-            label(line,labels[i],16,WHITE);
-            EditText e=inputs[i]=field(""+prefs.getInt("v"+i,defaults[i]),4);
-            e.setInputType(InputType.TYPE_CLASS_NUMBER);
-            line.addView(e,new LinearLayout.LayoutParams(0,dp(48),1));
-            e.addTextChangedListener(new TextWatcher(){
-                public void beforeTextChanged(CharSequence s,int a,int b,int c){}
-                public void onTextChanged(CharSequence s,int a,int b,int c){}
-                public void afterTextChanged(Editable s){if(names!=null && plan==null)preview();}
+    void list(){
+        screen("我的计划",0);
+        txt(body,"计划列表",18,ink).setGravity(Gravity.START);
+        for(int i=0;i<plans.size();i++){
+            final int j=i;Routine r=plans.get(i);
+            LinearLayout c=card();if(i==selected)shape(c,white,14,green);
+            LinearLayout row=line(c,false,56);
+            TextView name=left(row,"✎  "+r.name);
+            name.setOnClickListener(v->{
+                try{draft=decode(encode(r));}catch(JSONException ex){return;}
+                editing=j;sorting=false;edit();
+            });
+            txt(row,clock(r.total()),14,gray);
+            pill(row,"▶",()->{
+                if(r.total()==0){msg("请先启用阶段");return;}
+                Runnable choose=()->{reset();selected=j;plan=r;save();show(1);};
+                if(started)ask("结束当前训练并切换计划？",choose);else choose.run();
             });
         }
-        label(settings,"每次动作（用逗号分隔，依次循环）",14,DIM);
-        names=field(prefs.getString("names","训练"),240);
-        names.setHint("例如 深蹲，开合跳");settings.addView(names,-1,dp(52));
-        LinearLayout audio=row(body);
-        voice=new Switch(this); voice.setText("中文播报  "); voice.setTextColor(WHITE);
-        voice.setChecked(prefs.getBoolean("voice",true));
-        voice.setOnCheckedChangeListener((b,on)->{
-            prefs.edit().putBoolean("voice",on).apply();
-            if(!on && tts!=null)tts.stop();
+        pill(body,"＋ 新增计划",()->{editing=-1;draft=new Routine("");sorting=false;edit();});
+    }
+    void edit(){
+        screen("编辑计划",1);
+        LinearLayout title=line(body,false,60);
+        EditText name=input(title,draft.name);weight(name,1);
+        Runnable capture=()->draft.name=name.getText().toString().trim();
+        if(editing>=0)action(title,"删除",ink,()->{
+            if(plans.size()==1){msg("至少保留一个计划");return;}
+            ask("删除整个计划？",()->{
+                if(editing==selected){reset();selected=0;}
+                else if(editing<selected)selected--;
+                plans.remove(editing);plan=plans.get(selected);save();show(2);
+            });
         });
-        audio.addView(voice,new LinearLayout.LayoutParams(0,dp(56),2));
-        button(audio,"试听",PANEL,v->{voice.setChecked(true);say("还有三秒，下一步，深蹲");});
-        status=label(body,"正在加载语音…",13,DIM);
-        tts=new TextToSpeech(this,result->handler.post(()->{
-            if(isDestroyed())return;
-            ready=result==TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE)>=0;
-            status.setText(ready?"阶段切换时播报，提前 3 秒提示下一步":"请在系统文字转语音设置中安装中文语音包");
+        action(title,sorting?"完成":"排序",ink,()->{capture.run();sorting=!sorting;edit();});
+        for(int i=0;i<draft.stages.size();i++){
+            final int j=i;Stage s=draft.stages.get(i);
+            LinearLayout c=card(),row=line(c,false,44);
+            left(row,(j+1)+"   "+s.name);txt(row,clock(s.seconds()),15,green);
+            action(row,"  编辑",green,()->{capture.run();stage(j);});
+            LinearLayout sub=line(c,false,60);
+            if(sorting){
+                if(i>0)action(sub,"上移",green,()->{capture.run();Collections.swap(draft.stages,j,j-1);edit();});
+                if(i+1<draft.stages.size())action(sub,"下移",green,()->{capture.run();Collections.swap(draft.stages,j,j+1);edit();});
+            }else{
+                String[] names={"锻炼","休息","次数","组数"};
+                for(int k=0;k<4;k++)weight(txt(sub,names[k]+"\n"+s.v[k+1]+(k<2?"s":""),13,ink),1);
+            }
+            action(sub,"删除",gray,()->ask("移除此阶段？",()->{capture.run();draft.stages.remove(j);edit();}));
+            Switch sw=new Switch(this);sw.setChecked(s.enabled);sw.setOnCheckedChangeListener((v,on)->s.enabled=on);sub.addView(sw);
+        }
+        weight(pill(nav,"＋ 添加阶段",()->{capture.run();stage(-1);}),1);
+        weight(action(nav,"保存计划",green,()->{
+            capture.run();
+            if(draft.name.isEmpty()||draft.total()==0){msg("请填写计划名称并启用至少一个阶段");return;}
+            Runnable commit=()->{
+                if(editing<0)plans.add(draft);else plans.set(editing,draft);
+                if(editing==selected){reset();plan=draft;}
+                save();show(2);
+            };
+            if(started&&editing==selected)ask("结束当前训练并保存？",commit);else commit.run();
+        }),1);
+    }
+    void stage(int index){
+        screen("编辑阶段",2);
+        Stage s=index<0?new Stage("",5,30,10,8,1,30,0):draft.stages.get(index);
+        int[] a=s.v.clone();EditText name=input(body,s.name);
+        String[] titles={"准备时间","锻炼时间","休息","次数","组数","组间休息","阶段间休息"};
+        int[] colors={0xffe4f2ff,0xffffede7,0xffdefbed,0xffe8edff,0xffededf0,0xfff0fccd,0xffdef9f3};
+        for(int i=0;i<7;i++){
+            int j=i;boolean count=i==3||i==4;
+            if(i==4||i==6)line(body,false,14);
+            LinearLayout c=card();shape(c,colors[i],12,0);
+            LinearLayout row=line(c,false,44);left(row,titles[i]);
+            TextView value=txt(row,count?""+a[i]:clock(a[i]),18,ink);
+            c.setOnClickListener(v->{
+                LinearLayout picks=new LinearLayout(this);picks.setGravity(Gravity.CENTER);
+                NumberPicker first=new NumberPicker(this),second=new NumberPicker(this);
+                first.setMinValue(count||j==1?1:0);first.setMaxValue(count?999:3600);
+                if(!count){first.setMinValue(0);first.setMaxValue(60);}
+                first.setValue(count?a[j]:a[j]/60);picks.addView(first);
+                if(!count){
+                    txt(picks,"分",16,ink);second.setMaxValue(59);second.setValue(a[j]%60);
+                    picks.addView(second);txt(picks,"秒",16,ink);
+                }
+                new AlertDialog.Builder(this).setTitle(titles[j]).setView(picks).setNegativeButton("取消",null)
+                    .setPositiveButton("确定",(d,k)->{
+                        picks.clearFocus();a[j]=count?first.getValue():Math.max(j==1?1:0,first.getValue()*60+second.getValue());
+                        value.setText(count?""+a[j]:clock(a[j]));
+                    }).show();
+            });
+        }
+        weight(pill(nav,"确定",()->{
+            String n=name.getText().toString().trim();
+            if(n.isEmpty()){msg("请填写阶段名称");return;}
+            Stage result=new Stage(n,a);result.enabled=s.enabled;
+            if(index<0)draft.stages.add(result);else draft.stages.set(index,result);
+            edit();
+        }),1);
+    }
+    void option(LinearLayout c,String title,String key,String[] labels){
+        LinearLayout row=line(c,false,58);left(row,title);
+        for(int i=0;i<labels.length;i++){
+            int j=i;boolean active=db.getInt(key,0)==i;
+            TextView v=action(row,labels[i],active?white:gray,()->{
+                db.edit().putInt(key,j).apply();show(0);
+                if(key.equals("tick"))tone();
+                if(key.equals("buzz"))buzz();
+                if(key.equals("pitch"))say("下一步，抱腿");
+            });
+            v.setMinWidth(dp(36));v.setTextSize(14);if(active)shape(v,green,24,0);
+        }
+    }
+    void settings(){
+        screen("设置",0);
+        option(card(),"振动","buzz",new String[]{"关","轻","中","强"});
+        LinearLayout c=card(),row=line(c,false,56);left(row,"声音");
+        Switch sw=new Switch(this);sw.setChecked(db.getBoolean("voice",true));row.addView(sw);
+        sw.setOnCheckedChangeListener((v,on)->{db.edit().putBoolean("voice",on).apply();if(!on)quiet();});
+        option(c,"声音音调","pitch",new String[]{"标准","低","高"});
+        option(c,"每秒提示音","tick",new String[]{"关","滴答","木鱼","水滴"});
+        action(c,"试听中文播报",green,()->{
+            if(!sw.isChecked())sw.setChecked(true);
+            say("还有三秒，下一步，抱腿");
+        });
+        action(card(),"恢复默认设置",ink,()->ask("恢复声音和振动设置？不会删除计划。",()->{
+            db.edit().remove("voice").remove("tick").remove("pitch").remove("buzz").apply();show(0);
         }));
-        idle();
+        txt(body,"计划和设置仅保存在本机",14,gray);
+    }
+    TextToSpeech tts;
+    boolean ready;
+    String pending;
+    long requested;
+    ToneGenerator generator;
+    MediaPlayer clip;
+    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","最后三秒","还有三秒，下一步，抱腿","五点支撑","抬腿","近小燕"};
+    void stopClip(){
+        if(clip!=null){clip.release();clip=null;}
+    }
+    boolean local(String text){
+        boolean next=text.startsWith("下一步，");
+        String word=next?text.substring(4):text.replaceFirst("，[0-9]+秒$","");
+        int i=Arrays.asList(cues).indexOf(word);
+        if(i<0)return false;
+        quiet();
+        try{
+            int id=getResources().getIdentifier("cue"+(i+(next?cues.length:0)),"raw",getPackageName());
+            clip=MediaPlayer.create(this,id);
+            if(clip==null)return false;
+            int pitch=db.getInt("pitch",0);
+            if(pitch!=0)clip.setPlaybackParams(new PlaybackParams().setPitch(pitch==1?.82f:1.16f));
+            clip.setOnCompletionListener(player->{if(player==clip)stopClip();});
+            clip.start();
+            android.util.Log.i("TimerAudio","Local cue "+i+" playing="+clip.isPlaying());
+            return true;
+        }catch(RuntimeException e){stopClip();return false;}
+    }
+    void quiet(){
+        stopClip();
+        pending=null;
+        try{if(ready)tts.stop();}catch(RuntimeException ignored){}
     }
     void say(String text){
-        if(ready && voice.isChecked() && tts.speak(text,TextToSpeech.QUEUE_FLUSH,null,"step")==TextToSpeech.ERROR)
-            status.setText("播报失败，请检查系统语音引擎");
+        if(!db.getBoolean("voice",true))return;
+        if(local(text))return;
+        stopClip();
+        pending=text;requested=SystemClock.elapsedRealtime();
+        if(tts==null){
+            try{
+                tts=new TextToSpeech(this,result->h.post(()->{
+                    if(isDestroyed()||tts==null)return;
+                    try{ready=result==TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE)>=0;}
+                    catch(RuntimeException ex){ready=false;}
+                    if(!ready){local("锻炼");msg("自定义语音不可用，已使用本地提示");return;}
+                    if(pending!=null&&SystemClock.elapsedRealtime()-requested<4000)speak();
+                }));
+            }catch(RuntimeException ex){msg("语音服务不可用");}
+        }else if(ready)speak();else local("锻炼");
     }
-    String clock(int s){return String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);}
-    Plan read(boolean save){
-        int[] a=new int[inputs.length];
-        SharedPreferences.Editor editor=prefs.edit();
-        for(int i=0;i<6;i++){
-            try{a[i]=Integer.parseInt(inputs[i].getText().toString());}
-            catch(NumberFormatException ex){return null;}
-            if(a[i]<(i==1||i==3||i==4?1:0)||a[i]>(i==3?999:i==4?50:3600))return null;
-            editor.putInt("v"+i,a[i]);
+    void speak(){
+        try{
+            int pitch=db.getInt("pitch",0);
+            tts.setPitch(pitch==1?.8f:pitch==2?1.2f:1f);
+            if(tts.speak(pending,TextToSpeech.QUEUE_FLUSH,null,"timer")==TextToSpeech.ERROR)
+                local("锻炼");
+        }catch(RuntimeException ignored){}
+        pending=null;
+    }
+    void buzz(){
+        int level=db.getInt("buzz",0);
+        if(level>0)((Vibrator)getSystemService(VIBRATOR_SERVICE)).vibrate(level*75L);
+    }
+    void tone(){
+        int k=db.getInt("tick",0);if(k==0)return;
+        try{
+            if(generator==null)generator=new ToneGenerator(AudioManager.STREAM_MUSIC,35);
+            generator.startTone(new int[]{0,ToneGenerator.TONE_PROP_BEEP,ToneGenerator.TONE_PROP_ACK,ToneGenerator.TONE_PROP_BEEP2}[k],85);
+        }catch(RuntimeException ignored){}
+    }
+    String clock(long seconds){
+        return String.format(Locale.ROOT,"%02d:%02d",seconds/60,seconds%60);
+    }
+    class Dial extends View{
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Dial(){super(MainActivity.this);}
+        protected void onDraw(Canvas canvas){
+            float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-dp(10);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(6));p.setColor(0x20000000);
+            canvas.drawCircle(x,y,r,p);p.setColor(white);p.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawArc(x-r,y-r,x+r,y+r,-90,360*ratio,false,p);
+            p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(r*.13f);canvas.drawText(topText,x,y-r*.46f,p);
+            p.setTextSize(r*.60f);if(p.measureText(digits)>r*1.7f)p.setTextSize(p.getTextSize()*r*1.7f/p.measureText(digits));
+            canvas.drawText(digits,x,y+r*.18f,p);
+            p.setTextSize(r*.18f);canvas.drawText(bottomText,x,y+r*.59f,p);
         }
-        rounds=a[3];groups=a[4];
-        String text=names.getText().toString();
-        if(save)editor.putString("names",text).apply();
-        return new Plan(a[0],a[1],a[2],rounds,text.split("[,，、]",-1),groups,a[5]);
     }
-    void preview(){
-        Plan p=read(false);
-        time.setText(p==null?"--:--":clock(p.total));
-        stage.setText("准备开始   ·   总时长");
-        next.setText(p==null?"时长最多 3600 秒，训练至少 1 秒，次数 1–999，组数 1–50":groups+" 组 × "+rounds+" 次   ·   每次 "+inputs[1].getText()+" 秒");
+    Dial dial;
+    float ratio;
+    String topText="",digits="",bottomText="";
+    TextView[] bars=new TextView[3];
+    TextView remaining,play;
+    TextView bar(String title){
+        LinearLayout row=line(root,false,42);
+        shape(row,0x08ffffff,12,0x60ffffff);
+        txt(row,"  "+title+" ",16,white);
+        TextView v=txt(row,"",15,white);v.setSingleLine(true);weight(v,1);
+        v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);line(root,false,7);return v;
     }
-    void stop(){
-        handler.removeCallbacks(tick);running=false;
+    void timer(){
+        root.removeAllViews();root.setPadding(dp(16),0,dp(16),0);
+        txt(root,plan.name,17,white).setSingleLine(true);
+        bars[0]=bar("阶段");bars[1]=bar("组数");bars[2]=bar("次数");
+        remaining=txt(root,"",16,white);
+        dial=new Dial();root.addView(dial,-1,0);weight(dial,1);
+        LinearLayout controls=line(root,false,82);
+        weight(action(controls,"↻\n重置",white,()->{reset();drawTimer();}),1);
+        play=action(controls,"",white,()->{if(running)pause();else resumeTimer();drawTimer();});
+        weight(play,1);
+        weight(action(controls,"▶│\n跳过",white,()->{
+            Position x=plan.at(position()/1000);if(x==null)return;
+            boolean was=running;pause();elapsed=x.end*1000;started=true;
+            announced=-1;if(was)resumeTimer();else drawTimer();
+        }),1);
+        for(int i=0;i<3;i++)((TextView)controls.getChildAt(i)).setTextSize(21);
+        nav=line(root,false,68);
+        total=plan.total();drawTimer();
+    }
+    String numbers(int n,int current){
+        int begin=Math.max(1,Math.min(current-3,n-6));
+        StringBuilder s=new StringBuilder();
+        for(int i=begin;i<=Math.min(n,begin+6);i++)
+            s.append(i==current?"【"+i+"】":""+i).append("   ");
+        if(n>7)s.append("/ ").append(n);
+        return s.toString();
+    }
+    long position(){return elapsed+(running?SystemClock.elapsedRealtime()-since:0);}
+    long announced=-1,second=-1;
+    void drawTimer(){
+        if(tab!=1||page!=0)return;
+        long ms=position(),sec=ms/1000;
+        Position x=plan.at(sec);
+        boolean done=x==null;
+        int bg=!started||done||x.type==0?blue:x.type==1?0xffed845f:0xff23bc88;
+        root.setBackgroundColor(bg);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
+        bars[0].setText(done?plan.name:(x.stageIndex+1)+"   "+x.stage.name);
+        bars[1].setText(done?"—":numbers(x.stage.v[4],started?x.group:0));
+        bars[2].setText(done?"—":numbers(x.stage.v[3],started?x.rep:0));
+        remaining.setText("◷  "+clock(Math.max(0,total-sec)));
+        ratio=done?1:!started?0:1-(x.end*1000-ms)/(1000f*x.duration);
+        topText=!started?"总时长":done?"训练完成":x.stage.name;
+        if(topText.length()>12)topText=topText.substring(0,11)+"…";
+        digits=clock(!started?total:done?0:x.end-sec);
+        bottomText=!started?"准备":done?"完成":Routine.labels[x.type];
+        play.setText(running?"Ⅱ\n暂停":!started?"▶\n开始":done?"▶\n重来":"▶\n继续");
+        dial.setContentDescription(topText+" "+digits+" "+bottomText);dial.invalidate();
+    }
+    void pause(){
+        elapsed=position();running=false;h.removeCallbacks(tick);quiet();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(tts!=null)tts.stop();
     }
-    void idle(){
-        stop();scroll.setBackgroundColor(BG);plan=null;settings.setVisibility(View.VISIBLE);stage.setText("准备开始");
-        progress.setProgress(0);start.setText("开始");preview();
-    }
-    long now(){return SystemClock.elapsedRealtime();}
-    void toggle(){
-        if(running){
-            left=Math.max(0,deadline-now());stop();start.setText("继续");return;
-        }
-        if(plan==null || index>=plan.steps.size()){
-            plan=read(true);if(plan==null){preview();return;}
-            settings.setVisibility(View.GONE);scroll.scrollTo(0,0);
-            index=0;left=plan.steps.get(0).seconds*1000L;last=-1;warned=false;
-        }
-        running=true;start.setText("暂停");
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        deadline=now()+left;tick.run();
+    void reset(){pause();elapsed=0;started=false;announced=second=-1;}
+    void resumeTimer(){
+        if(elapsed>=total*1000)reset();
+        since=SystemClock.elapsedRealtime();running=started=true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);tick.run();
     }
     final Runnable tick=new Runnable(){
         public void run(){
-            long t=now();
-            while(t>=deadline){
-                if(++index>=plan.steps.size()){
-                    stop();stage.setText("训练完成");time.setText("00:00");
-                    next.setText("已完成 "+groups+" 组 × "+rounds+" 次");progress.setProgress(progress.getMax());
-                    start.setText("再来一次");say("训练完成");return;
+            long sec=position()/1000;
+            Position x=plan.at(sec);
+            if(x==null){pause();buzz();say("训练完成");drawTimer();return;}
+            if(announced!=x.end){
+                announced=x.end;buzz();say(x.title()+"，"+(x.end-sec)+"秒");
+            }else if(second!=sec){
+                tone();
+                if(x.end-sec==3&&x.duration>=5){
+                    Position next=plan.at(x.end);
+                    say(next==null?"最后三秒":"下一步，"+next.title());
                 }
-                deadline+=plan.steps.get(index).seconds*1000L;last=-1;warned=false;
             }
-            Plan.Step step=plan.steps.get(index);
-            int remain=(int)(deadline-t+999)/1000;
-            progress.setMax(step.seconds*1000);
-            progress.setProgress(progress.getMax()-(int)(deadline-t));
-            if(last!=remain){
-                boolean end=index+1==plan.steps.size();
-                String after=end?"训练完成":"下一步，"+plan.steps.get(index+1).name;
-                if(last<0){
-                    stage.setText(step.name+"  ·  "+step.group+"/"+groups+" 组  "+step.round+"/"+rounds+" 次");
-                    scroll.setBackgroundColor(step.name.contains("休息")?0xff087f70:step.name.equals("准备")?BG:0xffb54132);
-                    next.setText(end?"本阶段结束后完成训练":after+"  "+plan.steps.get(index+1).seconds+" 秒");
-                    say(step.name+"，"+remain+"秒");
-                }else if(remain==3 && step.seconds>=5 && !warned){
-                    warned=true;say(end?"最后三秒":after);
-                }
-                last=remain;time.setText(clock(remain));
-            }
-            handler.postDelayed(this,Math.min(80,deadline-t));
+            second=sec;drawTimer();h.postDelayed(this,150);
         }
     };
     @Override protected void onDestroy(){
-        stop();if(tts!=null)tts.shutdown();super.onDestroy();
+        pause();h.removeCallbacksAndMessages(null);
+        if(tts!=null)tts.shutdown();
+        if(generator!=null)generator.release();
+        super.onDestroy();
     }
 }
