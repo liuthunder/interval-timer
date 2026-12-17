@@ -22,6 +22,19 @@ class PlanTest {
         }
         b.enabled=false;assert p.total()==576;
         a.enabled=false;assert p.total()==0 && p.at(0)==null;
+        Routine alt=new Routine("alt",new Stage("hold",0,10,5,5,1,0,0));
+        alt.alternate=true;alt.first="L";alt.second="R";
+        assert alt.total()==70;
+        String order="";
+        for(long t=0;t<alt.total();){
+            Routine.Position pos=alt.at(t);
+            if(pos.type==1)order+=alt.spoken(pos);else assert alt.spoken(pos).equals(pos.title());
+            t=pos.end;
+        }
+        assert order.equals("LRLRL");
+        alt.stages.add(new Stage("side",0,10,0,1,2,0,0));
+        assert alt.spoken(alt.at(70)).equals("R") && alt.spoken(alt.at(80)).equals("L");
+        alt.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
         System.out.println("Routine tests passed");
     }
 }

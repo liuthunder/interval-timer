@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
         e.setHint("请输入名称");p.addView(e,-1,dp(54));return e;
     }
     JSONArray encode(Routine r){
-        JSONArray a=new JSONArray().put(r.name);
+        JSONArray a=new JSONArray().put(r.name).put(r.alternate).put(r.first).put(r.second);
         for(Stage s:r.stages){
             JSONArray b=new JSONArray().put(s.name).put(s.enabled);
             for(int n:s.v)b.put(n);
@@ -76,7 +76,11 @@ public class MainActivity extends Activity {
     }
     Routine decode(JSONArray a)throws JSONException{
         Routine r=new Routine(a.getString(0));
-        for(int j=1;j<a.length();j++){
+        int begin=1;
+        if(a.opt(1) instanceof Boolean){
+            r.alternate=a.getBoolean(1);r.first=a.getString(2);r.second=a.getString(3);begin=4;
+        }
+        for(int j=begin;j<a.length();j++){
             JSONArray b=a.getJSONArray(j);int[] v=new int[7];
             for(int i=0;i<7;i++)v[i]=b.getInt(i+2);
             Stage s=new Stage(b.getString(0),v);s.enabled=b.getBoolean(1);r.stages.add(s);
@@ -131,8 +135,8 @@ public class MainActivity extends Activity {
     void tabs(){
         String[] names={"⚙\n设置","◷\n开始","☷\n预设"};
         for(int i=0;i<3;i++){
-            final int k=i;
-            TextView v=action(nav,names[i],i==tab?ink:tab==1?0x990e3859:0xff939aa1,()->show(k));
+            final int k=(i+1)%3;
+            TextView v=action(nav,names[k],k==tab?ink:tab==1?0x990e3859:0xff939aa1,()->show(k));
             v.setTextSize(17);weight(v,1);
         }
     }
@@ -149,13 +153,77 @@ public class MainActivity extends Activity {
         else if(tab!=1)show(1);
         else moveTaskToBack(true);
     }
+    class PlanDrag implements View.OnTouchListener {
+        final LinearLayout item;
+        final Routine moving;
+        final int original;
+        int target,initialScroll;
+        float start,raw;
+        ScrollView scroll;
+        boolean active;
+        PlanDrag(LinearLayout item,Routine moving,int index){
+            this.item=item;this.moving=moving;original=target=index;
+        }
+        final Runnable autoScroll=new Runnable(){
+            public void run(){
+                if(!active || !item.isAttachedToWindow())return;
+                int[] xy=new int[2];scroll.getLocationOnScreen(xy);
+                float y=raw-xy[1];
+                int delta=y<dp(56)?-dp(7):y>scroll.getHeight()-dp(56)?dp(7):0;
+                if(delta!=0){scroll.scrollBy(0,delta);update();}
+                h.postDelayed(this,24);
+            }
+        };
+        void update(){
+            float dy=raw-start+scroll.getScrollY()-initialScroll;
+            int stride=item.getHeight()+dp(12);
+            dy=Math.max(-original*stride,Math.min((plans.size()-1-original)*stride,dy));
+            item.setTranslationY(dy);
+            target=original+Math.round(dy/stride);
+            for(int i=0;i<plans.size();i++){
+                if(i==original)continue;
+                View other=body.getChildAt(i+1);
+                other.setTranslationY(i>original&&i<=target?-stride:i<original&&i>=target?stride:0);
+            }
+        }
+        public boolean onTouch(View v,MotionEvent e){
+            raw=e.getRawY();
+            switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    scroll=(ScrollView)body.getParent();
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    initialScroll=scroll.getScrollY();start=raw;active=true;
+                    item.setElevation(dp(9));item.setAlpha(.91f);h.post(autoScroll);break;
+                case MotionEvent.ACTION_MOVE:
+                    if(active)update();break;
+                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_UP:
+                    active=false;h.removeCallbacks(autoScroll);
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                    if(e.getActionMasked()==MotionEvent.ACTION_UP&&target!=original){
+                        plans.remove(original);plans.add(target,moving);
+                        selected=plans.indexOf(plan);save();
+                    }
+                    int offset=scroll.getScrollY();
+                    show(2);
+                    ScrollView fresh=(ScrollView)body.getParent();
+                    fresh.post(()->fresh.scrollTo(0,offset));break;
+            }
+            return true;
+        }
+    }
     void list(){
         screen("我的计划",0);
-        txt(body,"计划列表",18,ink).setGravity(Gravity.START);
+        LinearLayout heading=line(body,false,44);
+        left(heading,"计划列表");txt(heading,"拖动 ☰ 排序",13,gray);
         for(int i=0;i<plans.size();i++){
             final int j=i;Routine r=plans.get(i);
             LinearLayout c=card();if(i==selected)shape(c,white,14,green);
             LinearLayout row=line(c,false,56);
+            TextView handle=txt(row,"☰",21,gray);
+            handle.setMinWidth(dp(42));handle.setMinHeight(dp(48));
+            handle.setContentDescription("拖动排序 "+r.name);
+            handle.setOnTouchListener(new PlanDrag(c,r,j));
             TextView name=left(row,"✎  "+r.name);
             name.setOnClickListener(v->{
                 try{draft=decode(encode(r));}catch(JSONException ex){return;}
@@ -174,7 +242,22 @@ public class MainActivity extends Activity {
         screen("编辑计划",1);
         LinearLayout title=line(body,false,60);
         EditText name=input(title,draft.name);weight(name,1);
-        Runnable capture=()->draft.name=name.getText().toString().trim();
+        CheckBox alternate=new CheckBox(this);alternate.setText("左右交替");
+        alternate.setTextColor(ink);alternate.setChecked(draft.alternate);
+        body.addView(alternate,-1,dp(48));
+        LinearLayout fields=line(body,false,60);
+        EditText first=input(fields,draft.first),second=input(fields,draft.second);
+        first.setHint("第一个名称");second.setHint("第二个名称");
+        first.setContentDescription("单数次播报名称");second.setContentDescription("双数次播报名称");
+        weight(first,1);weight(second,1);
+        fields.setVisibility(draft.alternate?View.VISIBLE:View.GONE);
+        alternate.setOnCheckedChangeListener((v,on)->fields.setVisibility(on?View.VISIBLE:View.GONE));
+        Runnable capture=()->{
+            draft.name=name.getText().toString().trim();
+            draft.alternate=alternate.isChecked();
+            draft.first=first.getText().toString().trim();
+            draft.second=second.getText().toString().trim();
+        };
         if(editing>=0)action(title,"删除",ink,()->{
             if(plans.size()==1){msg("至少保留一个计划");return;}
             ask("删除整个计划？",()->{
@@ -203,6 +286,9 @@ public class MainActivity extends Activity {
         weight(pill(nav,"＋ 添加阶段",()->{capture.run();stage(-1);}),1);
         weight(action(nav,"保存计划",green,()->{
             capture.run();
+            if(draft.alternate&&(draft.first.isEmpty()||draft.second.isEmpty())){
+                msg("请填写两个交替播报名称");return;
+            }
             if(draft.name.isEmpty()||draft.total()==0){msg("请填写计划名称并启用至少一个阶段");return;}
             Runnable commit=()->{
                 if(editing<0)plans.add(draft);else plans.set(editing,draft);
@@ -298,7 +384,7 @@ public class MainActivity extends Activity {
     long requested;
     ToneGenerator generator;
     MediaPlayer clip;
-    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕"};
+    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕","左侧","右侧","左","右","左腿","右腿","左手","右手","左抱腿","右抱腿","工作"};
     void stopClip(){
         if(clip!=null){clip.release();clip=null;}
     }
@@ -449,7 +535,8 @@ public class MainActivity extends Activity {
         topText=!started?"总时长":done?"训练完成":x.stage.name;
         if(topText.length()>12)topText=topText.substring(0,11)+"…";
         digits=clock(!started?total:done?0:x.end-sec);
-        bottomText=!started?"准备":done?"完成":Routine.labels[x.type];
+        bottomText=!started?"准备":done?"完成":plan.alternate&&x.type==1?plan.spoken(x):Routine.labels[x.type];
+        if(bottomText.length()>9)bottomText=bottomText.substring(0,8)+"…";
         play.setText(running?"Ⅱ\n暂停":!started?"▶\n开始":done?"▶\n重来":"▶\n继续");
         dial.setContentDescription(topText+" "+digits+" "+bottomText);dial.invalidate();
     }
@@ -469,7 +556,7 @@ public class MainActivity extends Activity {
             Position x=plan.at(sec);
             if(x==null){pause();buzz();say("训练完成");drawTimer();return;}
             if(announced!=x.end){
-                announced=x.end;buzz();say(x.title()+"，"+(x.end-sec)+"秒");
+                announced=x.end;buzz();say(plan.spoken(x)+"，"+(x.end-sec)+"秒");
             }else if(second!=sec){
                 int number=Routine.countdown(x,sec,db.getInt("countdown",3));
                 if(number>0 && db.getBoolean("voice",true))say(""+number);

@@ -13,6 +13,17 @@ class Routine {
         }
     }
     String name;
+    boolean alternate;
+    String first="左侧",second="右侧";
+    String spoken(Position x){
+        if(!alternate||x.type!=1)return x.title();
+        long before=(long)(x.group-1)*x.stage.v[3]+x.rep-1;
+        for(int i=0;i<x.stageIndex;i++){
+            Stage s=stages.get(i);
+            if(s.enabled)before+=(long)s.v[3]*s.v[4];
+        }
+        return (before&1)==0?first:second;
+    }
     ArrayList<Stage> stages=new ArrayList<>();
     Routine(String name,Stage... data){this.name=name;Collections.addAll(stages,data);}
     static final String[] labels={"准备","锻炼","休息","组间休息","阶段间休息"};
