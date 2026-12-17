@@ -276,7 +276,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<draft.stages.size();i++){
             final int j=i;Stage s=draft.stages.get(i);
             LinearLayout c=card(),row=line(c,false,44);
-            left(row,(j+1)+"   "+s.name);txt(row,clock(s.seconds()),15,green);
+            left(row,(j+1)+"   "+(s.alternate?s.first+" / "+s.second:s.name));txt(row,clock(s.seconds()),15,green);
             action(row,"  编辑",green,()->{capture.run();stage(j);});
             LinearLayout sub=line(c,false,60);
             if(sorting){
@@ -304,17 +304,28 @@ public class MainActivity extends Activity {
     void stage(int index){
         screen("编辑阶段",2);
         Stage s=index<0?new Stage("",5,30,10,8,1,30,0):draft.stages.get(index);
-        int[] a=s.v.clone();EditText name=input(body,s.name);
+        int[] a=s.v.clone();
         CheckBox alternate=new CheckBox(this);alternate.setText("左右交替");
         alternate.setTextColor(ink);alternate.setChecked(s.alternate);
         body.addView(alternate,-1,dp(48));
+        EditText name=input(body,s.name);
+        name.setVisibility(s.alternate?View.GONE:View.VISIBLE);
         LinearLayout fields=line(body,false,60);
         EditText first=input(fields,s.first),second=input(fields,s.second);
         first.setHint("第一个名称");second.setHint("第二个名称");
         first.setContentDescription("单数次播报名称");second.setContentDescription("双数次播报名称");
         weight(first,1);weight(second,1);
         fields.setVisibility(s.alternate?View.VISIBLE:View.GONE);
-        alternate.setOnCheckedChangeListener((v,on)->fields.setVisibility(on?View.VISIBLE:View.GONE));
+        alternate.setOnCheckedChangeListener((v,on)->{
+            fields.setVisibility(on?View.VISIBLE:View.GONE);
+            name.setVisibility(on?View.GONE:View.VISIBLE);
+        });
+        action(body,"试听阶段播报",green,()->{
+            String word=alternate.isChecked()?first.getText().toString().trim()+"，"+second.getText().toString().trim():name.getText().toString().trim();
+            if(word.isEmpty()){msg("请填写阶段名称");return;}
+            if(!db.getBoolean("voice",true)){msg("请先在设置中开启声音");return;}
+            say(word+"，"+a[1]+"秒");
+        });
         String[] titles={"准备时间","锻炼时间","休息","次数","组数","组间休息","阶段间休息"};
         int[] colors={0xffe4f2ff,0xffffede7,0xffdefbed,0xffe8edff,0xffededf0,0xfff0fccd,0xffdef9f3};
         for(int i=0;i<7;i++){
@@ -341,7 +352,7 @@ public class MainActivity extends Activity {
             });
         }
         weight(pill(nav,"确定",()->{
-            String n=name.getText().toString().trim();
+            String n=alternate.isChecked()?first.getText().toString().trim()+" / "+second.getText().toString().trim():name.getText().toString().trim();
             if(n.isEmpty()){msg("请填写阶段名称");return;}
             Stage result=new Stage(n,a);result.enabled=s.enabled;
             result.alternate=alternate.isChecked();
@@ -404,7 +415,57 @@ public class MainActivity extends Activity {
     ToneGenerator generator;
     MediaPlayer clip;
     static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕","左侧","右侧","左","右","左腿","右腿","左手","右手","左抱腿","右抱腿","工作","示例-单阶段","示例-多阶段"};
+    AudioTrack speech;
+    final HashMap<Character,byte[]> syllables=new HashMap<>();
+    static String number(int n){
+        String digits="零一二三四五六七八九";
+        if(n<10)return ""+digits.charAt(n);
+        int base=n>=1000?1000:n>=100?100:10;
+        String unit=base==1000?"千":base==100?"百":"十";
+        int rest=n%base;
+        return (base==10&&n<20?"":number(n/base))+unit+(rest==0?"":(rest<base/10?"零":"")+(rest>=10&&rest<20?"一":"")+number(rest));
+    }
+    boolean offline(String text){
+        try{
+            if(syllables.isEmpty()){
+                try(java.io.DataInputStream in=new java.io.DataInputStream(new java.io.BufferedInputStream(getResources().openRawResource(R.raw.mandarin)))){
+                    int n=in.readInt();
+                    for(int i=0;i<n;i++){
+                        byte[] codes=new byte[in.readInt()];in.readFully(codes);
+                        byte[] data=new byte[in.readInt()];in.readFully(data);
+                        for(char c:new String(codes,"UTF-8").toCharArray())syllables.put(c,data);
+                    }
+                }
+            }
+            int idx=text.lastIndexOf("，");
+            if(idx>=0 && text.endsWith("秒")){
+                String duration=text.substring(idx+1,text.length()-1);
+                if(duration.matches("[0-9]{1,4}"))text=text.substring(0,idx+1)+number(Integer.parseInt(duration))+"秒";
+            }
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            for(char c:text.toUpperCase(Locale.ROOT).toCharArray()){
+                if("，,。 .、/：-".indexOf(c)>=0){bytes.write(new byte[3500]);continue;}
+                if(c>='0'&&c<='9')c="零一二三四五六七八九".charAt(c-'0');
+                byte[] data=syllables.get(c);
+                if(data==null)return false;
+                bytes.write(data);
+            }
+            byte[] pcm=bytes.toByteArray();
+            if(pcm.length<2)return false;
+            int pitch=db.getInt("pitch",0);
+            speech=new AudioTrack(AudioManager.STREAM_MUSIC,pitch==1?20500:pitch==2?26500:23800,
+                AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,pcm.length,AudioTrack.MODE_STATIC);
+            if(speech.write(pcm,0,pcm.length)!=pcm.length){stopClip();return false;}
+            speech.play();
+            android.util.Log.i("TimerAudio","Offline stage PCM bytes="+pcm.length+" state="+speech.getPlayState());
+            return true;
+        }catch(Exception ex){stopClip();return false;}
+    }
+    boolean offlinePlaying(){
+        return speech!=null && speech.getPlaybackHeadPosition()<speech.getBufferSizeInFrames();
+    }
     void stopClip(){
+        if(speech!=null){speech.release();speech=null;}
         if(clip!=null){clip.release();clip=null;}
     }
     boolean playFile(String file,String following){
@@ -455,7 +516,7 @@ public class MainActivity extends Activity {
     }
     void say(String text){
         if(!db.getBoolean("voice",true))return;
-        if(local(text))return;
+        if(local(text)||offline(text))return;
         stopClip();
         pending=text;requested=SystemClock.elapsedRealtime();
         if(tts==null){
@@ -464,18 +525,18 @@ public class MainActivity extends Activity {
                     if(isDestroyed()||tts==null)return;
                     try{ready=result==TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE)>=0;}
                     catch(RuntimeException ex){ready=false;}
-                    if(!ready){if(pending!=null)local("锻炼");msg("自定义语音不可用，已使用本地提示");return;}
+                    if(!ready){msg("当前文字无法合成，请检查中文语音服务");return;}
                     if(pending!=null&&SystemClock.elapsedRealtime()-requested<2500)speak();
                 }));
             }catch(RuntimeException ex){msg("语音服务不可用");}
-        }else if(ready)speak();else local("锻炼");
+        }else if(ready)speak();else msg("中文语音服务尚未就绪");
     }
     void speak(){
         try{
             int pitch=db.getInt("pitch",0);
             tts.setPitch(pitch==1?.8f:pitch==2?1.2f:1f);
             if(tts.speak(pending,TextToSpeech.QUEUE_FLUSH,null,"timer")==TextToSpeech.ERROR)
-                local("锻炼");
+                msg("中文语音服务未响应");
         }catch(RuntimeException ignored){}
         pending=null;
     }
@@ -556,12 +617,12 @@ public class MainActivity extends Activity {
         boolean done=x==null;
         int bg=!started||done||x.type==0?blue:x.type==1?0xffed845f:0xff23bc88;
         root.setBackgroundColor(bg);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
-        bars[0].setText(done?plan.name:(x.stageIndex+1)+"   "+x.stage.name);
+        bars[0].setText(done?plan.name:(x.stageIndex+1)+"   "+(x.stage.alternate?x.stage.first+" / "+x.stage.second:x.stage.name));
         bars[1].setText(done?"—":numbers(x.stage.v[4],started?x.group:0));
         bars[2].setText(done?"—":numbers(x.stage.v[3],started?x.rep:0));
         remaining.setText("◷  "+clock(Math.max(0,total-sec)));
         ratio=done?1:!started?0:1-(x.end*1000-ms)/(1000f*x.duration);
-        topText=!started?"总时长":done?"训练完成":x.stage.name;
+        topText=!started?"总时长":done?"训练完成":x.stage.alternate?x.stage.first+" / "+x.stage.second:x.stage.name;
         if(topText.length()>12)topText=topText.substring(0,11)+"…";
         digits=clock(!started?total:done?0:x.end-sec);
         bottomText=!started?"准备":done?"完成":x.stage.alternate&&x.type==1?plan.spoken(x):Routine.labels[x.type];
@@ -588,7 +649,7 @@ public class MainActivity extends Activity {
                 announced=x.end;buzz();say(plan.announcement(x,x.end-sec));
             }else if(second!=sec){
                 int number=Routine.countdown(x,sec,db.getInt("countdown",3));
-                if(number>0 && db.getBoolean("voice",true)){if(x.type!=0 || (clip==null && pending==null && (!ready || !tts.isSpeaking())))say(""+number);}
+                if(number>0 && db.getBoolean("voice",true)){if(!offlinePlaying() && (x.type!=0 || (clip==null && pending==null && (!ready || !tts.isSpeaking()))))say(""+number);}
                 else tone();
             }
             if(second!=sec)drawTimer();
