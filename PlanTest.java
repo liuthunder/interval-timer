@@ -36,7 +36,7 @@ class PlanTest {
         assert alt.spoken(alt.at(70)).equals("side");
         Stage side=alt.stages.get(1);
         side.alternate=true;side.first="A";side.second="B";
-        assert alt.spoken(alt.at(70)).equals("A") && alt.spoken(alt.at(80)).equals("B");
+        assert alt.spoken(alt.at(70)).equals("A") && alt.spoken(alt.at(80)).equals("A");
         hold.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
         Routine named=new Routine("晨练",new Stage("抱腿",5,10,5,2,1,0,0));
         assert named.announcement(named.at(0),5).equals("准备，抱腿，5秒");
@@ -47,6 +47,16 @@ class PlanTest {
         assert named.stageTitle(named.at(5)).equals("左腿");
         assert named.stageTitle(named.at(20)).equals("右腿");
         assert named.announcement(named.at(20),10).equals("右腿，10秒");
+        Stage triple=new Stage("triple",0,9,10,3,4,30,0);
+        triple.alternate=true;triple.first="L";triple.second="R";
+        Routine four=new Routine("four",triple);
+        assert four.total()==278;
+        for(int group=0;group<4;group++){
+            int base=group*77;
+            assert four.stageTitle(four.at(base)).equals("L");
+            assert four.stageTitle(four.at(base+19)).equals("R");
+            assert four.stageTitle(four.at(base+38)).equals("L");
+        }
         System.out.println("Routine tests passed");
     }
 }

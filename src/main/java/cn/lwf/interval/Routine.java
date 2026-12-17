@@ -24,7 +24,7 @@ class Routine {
     }
     String stageTitle(Position x){
         if(!x.stage.alternate)return x.stage.name;
-        long before=(long)(x.group-1)*x.stage.v[3]+x.rep-1;
+        int before=x.rep-1;
         return (before&1)==0?x.stage.first:x.stage.second;
     }
     ArrayList<Stage> stages=new ArrayList<>();
