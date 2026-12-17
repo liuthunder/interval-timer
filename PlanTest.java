@@ -38,6 +38,10 @@ class PlanTest {
         side.alternate=true;side.first="A";side.second="B";
         assert alt.spoken(alt.at(70)).equals("A") && alt.spoken(alt.at(80)).equals("B");
         hold.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
+        Routine named=new Routine("晨练",new Stage("抱腿",5,10,5,2,1,0,0));
+        assert named.announcement(named.at(0),5).equals("准备，晨练，5秒");
+        assert named.announcement(named.at(5),10).equals("抱腿，10秒");
+        assert named.announcement(named.at(15),5).equals("休息，5秒");
         System.out.println("Routine tests passed");
     }
 }

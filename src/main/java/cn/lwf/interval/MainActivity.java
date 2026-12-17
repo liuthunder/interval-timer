@@ -403,11 +403,14 @@ public class MainActivity extends Activity {
     long requested;
     ToneGenerator generator;
     MediaPlayer clip;
-    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕","左侧","右侧","左","右","左腿","右腿","左手","右手","左抱腿","右抱腿","工作"};
+    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕","左侧","右侧","左","右","左腿","右腿","左手","右手","左抱腿","右抱腿","工作","示例-单阶段","示例-多阶段"};
     void stopClip(){
         if(clip!=null){clip.release();clip=null;}
     }
     boolean playFile(String file,String following){
+        return playFile(file,following,null);
+    }
+    boolean playFile(String file,String following,String lastFile){
         stopClip();
         try{
             int id=getResources().getIdentifier(file,"raw",getPackageName());
@@ -418,7 +421,7 @@ public class MainActivity extends Activity {
             clip.setOnCompletionListener(player->{
                 if(player!=clip)return;
                 stopClip();
-                if(following!=null)playFile(following,null);
+                if(following!=null)playFile(following,lastFile);
             });
             clip.start();
             android.util.Log.i("TimerAudio",file+" playing="+clip.isPlaying());
@@ -431,6 +434,13 @@ public class MainActivity extends Activity {
         if(text.matches("[1-9]|10"))return playFile("count"+text,null);
         int split=text.lastIndexOf("，");
         String word=split<0?text:text.substring(0,split);
+        if(split>0 && word.startsWith("准备，")){
+            int nameId=Arrays.asList(cues).indexOf(word.substring(3));
+            String seconds=text.substring(split+1,text.length()-1);
+            if(nameId>=0 && seconds.matches("[1-9]|[1-5][0-9]|60"))
+                return playFile("word0","word"+nameId,"duration"+seconds);
+            return false;
+        }
         int i=Arrays.asList(cues).indexOf(word);
         if(i<0)return false;
         if(split<0)return playFile("word"+i,null);
@@ -575,10 +585,10 @@ public class MainActivity extends Activity {
             Position x=plan.at(sec);
             if(x==null){pause();buzz();say("训练完成");drawTimer();return;}
             if(announced!=x.end){
-                announced=x.end;buzz();say(plan.spoken(x)+"，"+(x.end-sec)+"秒");
+                announced=x.end;buzz();say(plan.announcement(x,x.end-sec));
             }else if(second!=sec){
                 int number=Routine.countdown(x,sec,db.getInt("countdown",3));
-                if(number>0 && db.getBoolean("voice",true))say(""+number);
+                if(number>0 && db.getBoolean("voice",true)){if(x.type!=0 || (clip==null && pending==null && (!ready || !tts.isSpeaking())))say(""+number);}
                 else tone();
             }
             if(second!=sec)drawTimer();

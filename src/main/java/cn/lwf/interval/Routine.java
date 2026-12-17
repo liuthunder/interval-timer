@@ -14,6 +14,10 @@ class Routine {
         }
     }
     String name;
+    String announcement(Position x,long seconds){
+        String title=x.type==0 ? "准备，"+name : spoken(x);
+        return title+"，"+seconds+"秒";
+    }
     String spoken(Position x){
         if(!x.stage.alternate||x.type!=1)return x.title();
         long before=(long)(x.group-1)*x.stage.v[3]+x.rep-1;
