@@ -11,20 +11,34 @@ import android.text.*;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    static final int BG=0xff0c1720, PANEL=0xff1b2b37, GREEN=0xff73efbc, WHITE=0xffeff6ff, DIM=0xffaec3d1;
+    static final int BG=0xff176bb2, PANEL=0xff1b2b37, GREEN=0xff73efbc, WHITE=0xffeff6ff, DIM=0xffaec3d1;
     final Handler handler=new Handler(Looper.getMainLooper());
-    final EditText[] inputs=new EditText[4];
+    final EditText[] inputs=new EditText[6];
     LinearLayout body,settings;
     ScrollView scroll;
     TextView stage,time,next,status,start,reset;
-    ProgressBar progress;
+    Dial progress;
+    class Dial extends View {
+        int max=1,value;
+        final android.graphics.Paint pen=new android.graphics.Paint(1);
+        Dial(){super(MainActivity.this);pen.setStyle(android.graphics.Paint.Style.STROKE);
+            pen.setStrokeWidth(dp(8));pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);}
+        void setMax(int m){max=m;}
+        int getMax(){return max;}
+        void setProgress(int v){value=v;invalidate();}
+        protected void onDraw(android.graphics.Canvas c){
+            float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-dp(8);
+            pen.setColor(0x40ffffff);c.drawCircle(x,y,r,pen);
+            pen.setColor(WHITE);c.drawArc(x-r,y-r,x+r,y+r,-90,360f*value/max,false,pen);
+        }
+    }
     EditText names;
     Switch voice;
     SharedPreferences prefs;
     TextToSpeech tts;
     boolean ready,running,warned;
     Plan plan;
-    int index,rounds,last;
+    int index,rounds,last,groups;
     long deadline,left;
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     void box(View v,int color){
@@ -64,21 +78,35 @@ public class MainActivity extends Activity {
         setContentView(scroll);
         label(body,"间 歇 计 时 器",16,DIM);
         stage=label(body,"准备开始",24,GREEN);
-        time=label(body,"",70,WHITE); time.setTypeface(android.graphics.Typeface.MONOSPACE);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));
-        body.addView(progress,-1,dp(10));
+        FrameLayout ring=new FrameLayout(this);
+        body.addView(ring,-1,dp(230));
+        progress=new Dial();ring.addView(progress,-1,-1);
+        time=new TextView(this);time.setTextSize(50);time.setGravity(Gravity.CENTER);
+        time.setTextColor(WHITE);time.setTypeface(android.graphics.Typeface.MONOSPACE);
+        ring.addView(time,-1,-1);
         next=label(body,"",16,DIM);
         LinearLayout actions=row(body);
         start=button(actions,"开始",GREEN,v->toggle());
         actions.addView(new View(this),dp(12),1);
         reset=button(actions,"重置",PANEL,v->idle());
+        actions.addView(new View(this),dp(12),1);
+        button(actions,"跳过",PANEL,v->{
+            if(plan==null || index>=plan.steps.size())return;
+            if(tts!=null)tts.stop();
+            if(running){handler.removeCallbacks(tick);deadline=now();tick.run();}
+            else {left=0;toggle();}
+        });
         settings=new LinearLayout(this); settings.setOrientation(1);
         body.addView(settings,-1,-2);
         label(settings,"训练设置",16,DIM);
-        String[] labels={"准备（秒）","训练（秒）","休息（秒）","轮数"};
-        int[] defaults={5,30,10,8};
-        for(int i=0;i<4;i++){
+        button(settings,"抱腿预设   ·   3 组 × 10 次",PANEL,v->{
+            int[] preset={0,10,8,10,3,30};
+            for(int j=0;j<6;j++)inputs[j].setText(""+preset[j]);
+            names.setText("抱腿");preview();
+        });
+        String[] labels={"准备（秒）","训练（秒）","次间休息（秒）","每组次数","组数","组间休息（秒）"};
+        int[] defaults={5,30,10,8,1,30};
+        for(int i=0;i<6;i++){
             LinearLayout line=row(settings);
             label(line,labels[i],16,WHITE);
             EditText e=inputs[i]=field(""+prefs.getInt("v"+i,defaults[i]),4);
@@ -90,7 +118,7 @@ public class MainActivity extends Activity {
                 public void afterTextChanged(Editable s){if(names!=null && plan==null)preview();}
             });
         }
-        label(settings,"每轮动作（用逗号分隔，依次循环）",14,DIM);
+        label(settings,"每次动作（用逗号分隔，依次循环）",14,DIM);
         names=field(prefs.getString("names","训练"),240);
         names.setHint("例如 深蹲，开合跳");settings.addView(names,-1,dp(52));
         LinearLayout audio=row(body);
@@ -118,21 +146,22 @@ public class MainActivity extends Activity {
     Plan read(boolean save){
         int[] a=new int[4];
         SharedPreferences.Editor editor=prefs.edit();
-        for(int i=0;i<4;i++){
+        for(int i=0;i<6;i++){
             try{a[i]=Integer.parseInt(inputs[i].getText().toString());}
             catch(NumberFormatException ex){return null;}
-            if(a[i]<(i%2==1?1:0)||a[i]>(i==3?999:3600))return null;
+            if(a[i]<(i==1||i==3||i==4?1:0)||a[i]>(i==3?999:i==4?50:3600))return null;
             editor.putInt("v"+i,a[i]);
         }
-        rounds=a[3];
+        rounds=a[3];groups=a[4];
         String text=names.getText().toString();
         if(save)editor.putString("names",text).apply();
-        return new Plan(a[0],a[1],a[2],rounds,text.split("[,，、]",-1));
+        return new Plan(a[0],a[1],a[2],rounds,text.split("[,，、]",-1),groups,a[5]);
     }
     void preview(){
         Plan p=read(false);
-        time.setText(p==null?"--:--":clock(p.steps.get(0).seconds));
-        next.setText(p==null?"时长最多 3600 秒，训练至少 1 秒，轮数 1–999":"共 "+rounds+" 轮   ·   总时长 "+clock(p.total));
+        time.setText(p==null?"--:--":clock(p.total));
+        stage.setText("准备开始   ·   总时长");
+        next.setText(p==null?"时长最多 3600 秒，训练至少 1 秒，次数 1–999，组数 1–50":groups+" 组 × "+rounds+" 次   ·   每次 "+inputs[1].getText()+" 秒");
     }
     void stop(){
         handler.removeCallbacks(tick);running=false;
@@ -140,7 +169,7 @@ public class MainActivity extends Activity {
         if(tts!=null)tts.stop();
     }
     void idle(){
-        stop();plan=null;settings.setVisibility(View.VISIBLE);stage.setText("准备开始");
+        stop();scroll.setBackgroundColor(BG);plan=null;settings.setVisibility(View.VISIBLE);stage.setText("准备开始");
         progress.setProgress(0);start.setText("开始");preview();
     }
     long now(){return SystemClock.elapsedRealtime();}
@@ -163,7 +192,7 @@ public class MainActivity extends Activity {
             while(t>=deadline){
                 if(++index>=plan.steps.size()){
                     stop();stage.setText("训练完成");time.setText("00:00");
-                    next.setText("已完成 "+rounds+" 轮");progress.setProgress(progress.getMax());
+                    next.setText("已完成 "+groups+" 组 × "+rounds+" 次");progress.setProgress(progress.getMax());
                     start.setText("再来一次");say("训练完成");return;
                 }
                 deadline+=plan.steps.get(index).seconds*1000L;last=-1;warned=false;
@@ -176,10 +205,11 @@ public class MainActivity extends Activity {
                 boolean end=index+1==plan.steps.size();
                 String after=end?"训练完成":"下一步，"+plan.steps.get(index+1).name;
                 if(last<0){
-                    stage.setText(step.name+"  ·  "+step.round+" / "+rounds);
+                    stage.setText(step.name+"  ·  "+step.group+"/"+groups+" 组  "+step.round+"/"+rounds+" 次");
+                    scroll.setBackgroundColor(step.name.contains("休息")?0xff087f70:step.name.equals("准备")?BG:0xffb54132);
                     next.setText(end?"本阶段结束后完成训练":after+"  "+plan.steps.get(index+1).seconds+" 秒");
                     say(step.name+"，"+remain+"秒");
-                }else if(remain==3 && step.seconds>=6 && !warned){
+                }else if(remain==3 && step.seconds>=5 && !warned){
                     warned=true;say(end?"最后三秒":after);
                 }
                 last=remain;time.setText(clock(remain));
