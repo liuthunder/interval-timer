@@ -9,13 +9,14 @@ class Routine {
         String first="左侧",second="右侧";
         int[] v;
         Stage(String name,int... v){this.name=name;this.v=v;}
+        String fullName(){return alternate?first+second:name;}
         long seconds(){
             return v[0]+(long)v[4]*(v[3]*v[1]+(v[3]-1)*v[2])+(v[4]-1)*v[5];
         }
     }
     String name;
     String announcement(Position x,long seconds){
-        String title=x.type==0 ? "准备，"+stageTitle(x) : spoken(x);
+        String title=x.type==0 ? "准备，"+x.stage.fullName() : spoken(x);
         return title+"，"+seconds+"秒";
     }
     String spoken(Position x){

@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     JSONArray encode(Routine r){
         JSONArray a=new JSONArray().put(r.name);
         for(Stage s:r.stages){
-            JSONArray b=new JSONArray().put(s.name).put(s.enabled);
+            JSONArray b=new JSONArray().put(s.fullName()).put(s.enabled);
             for(int n:s.v)b.put(n);
             a.put(b.put(s.alternate).put(s.first).put(s.second));
         }
@@ -276,7 +276,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<draft.stages.size();i++){
             final int j=i;Stage s=draft.stages.get(i);
             LinearLayout c=card(),row=line(c,false,44);
-            left(row,(j+1)+"   "+(s.alternate?s.first+" / "+s.second:s.name));txt(row,clock(s.seconds()),15,green);
+            left(row,(j+1)+"   "+(s.fullName()));txt(row,clock(s.seconds()),15,green);
             action(row,"  编辑",green,()->{capture.run();stage(j);});
             LinearLayout sub=line(c,false,60);
             if(sorting){
@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
             name.setVisibility(on?View.GONE:View.VISIBLE);
         });
         action(body,"试听阶段播报",green,()->{
-            String word=alternate.isChecked()?first.getText().toString().trim()+"，"+second.getText().toString().trim():name.getText().toString().trim();
+            String word=alternate.isChecked()?first.getText().toString().trim()+second.getText().toString().trim():name.getText().toString().trim();
             if(word.isEmpty()){msg("请填写阶段名称");return;}
             if(!db.getBoolean("voice",true)){msg("请先在设置中开启声音");return;}
             say(word+"，"+a[1]+"秒");
@@ -352,7 +352,7 @@ public class MainActivity extends Activity {
             });
         }
         weight(pill(nav,"确定",()->{
-            String n=alternate.isChecked()?first.getText().toString().trim()+" / "+second.getText().toString().trim():name.getText().toString().trim();
+            String n=alternate.isChecked()?first.getText().toString().trim()+second.getText().toString().trim():name.getText().toString().trim();
             if(n.isEmpty()){msg("请填写阶段名称");return;}
             Stage result=new Stage(n,a);result.enabled=s.enabled;
             result.alternate=alternate.isChecked();

@@ -43,7 +43,7 @@ class PlanTest {
         assert named.announcement(named.at(5),10).equals("抱腿，10秒");
         assert named.announcement(named.at(15),5).equals("休息，5秒");
         Stage a1=named.stages.get(0);a1.alternate=true;a1.first="左腿";a1.second="右腿";
-        assert named.announcement(named.at(0),5).equals("准备，左腿，5秒");
+        assert named.announcement(named.at(0),5).equals("准备，左腿右腿，5秒");
         assert named.stageTitle(named.at(5)).equals("左腿");
         assert named.stageTitle(named.at(20)).equals("右腿");
         assert named.announcement(named.at(20),10).equals("右腿，10秒");
