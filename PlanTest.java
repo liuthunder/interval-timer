@@ -39,9 +39,14 @@ class PlanTest {
         assert alt.spoken(alt.at(70)).equals("A") && alt.spoken(alt.at(80)).equals("B");
         hold.alternate=false;assert alt.spoken(alt.at(0)).equals("hold");
         Routine named=new Routine("晨练",new Stage("抱腿",5,10,5,2,1,0,0));
-        assert named.announcement(named.at(0),5).equals("准备，晨练，5秒");
+        assert named.announcement(named.at(0),5).equals("准备，抱腿，5秒");
         assert named.announcement(named.at(5),10).equals("抱腿，10秒");
         assert named.announcement(named.at(15),5).equals("休息，5秒");
+        Stage a1=named.stages.get(0);a1.alternate=true;a1.first="左腿";a1.second="右腿";
+        assert named.announcement(named.at(0),5).equals("准备，左腿，5秒");
+        assert named.stageTitle(named.at(5)).equals("左腿");
+        assert named.stageTitle(named.at(20)).equals("右腿");
+        assert named.announcement(named.at(20),10).equals("右腿，10秒");
         System.out.println("Routine tests passed");
     }
 }

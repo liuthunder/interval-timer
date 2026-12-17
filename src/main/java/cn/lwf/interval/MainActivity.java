@@ -608,7 +608,9 @@ public class MainActivity extends Activity {
         if(n>7)s.append("/ ").append(n);
         return s.toString();
     }
-    long position(){return elapsed+(running?SystemClock.elapsedRealtime()-since:0);}
+    boolean introducing;
+    long introStart;
+    long position(){return elapsed+(running&&!introducing?SystemClock.elapsedRealtime()-since:0);}
     long announced=-1,second=-1;
     void drawTimer(){
         if(tab!=1||page!=0)return;
@@ -617,29 +619,49 @@ public class MainActivity extends Activity {
         boolean done=x==null;
         int bg=!started||done||x.type==0?blue:x.type==1?0xffed845f:0xff23bc88;
         root.setBackgroundColor(bg);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
-        bars[0].setText(done?plan.name:(x.stageIndex+1)+"   "+(x.stage.alternate?x.stage.first+" / "+x.stage.second:x.stage.name));
+        bars[0].setText(done?plan.name:(x.stageIndex+1)+"   "+(plan.stageTitle(x)));
         bars[1].setText(done?"—":numbers(x.stage.v[4],started?x.group:0));
         bars[2].setText(done?"—":numbers(x.stage.v[3],started?x.rep:0));
         remaining.setText("◷  "+clock(Math.max(0,total-sec)));
         ratio=done?1:!started?0:1-(x.end*1000-ms)/(1000f*x.duration);
-        topText=!started?"总时长":done?"训练完成":x.stage.alternate?x.stage.first+" / "+x.stage.second:x.stage.name;
+        topText=!started?"总时长":done?"训练完成":plan.stageTitle(x);
         if(topText.length()>12)topText=topText.substring(0,11)+"…";
         digits=clock(!started?total:done?0:x.end-sec);
-        bottomText=!started?"准备":done?"完成":x.stage.alternate&&x.type==1?plan.spoken(x):Routine.labels[x.type];
+        bottomText=!started?"准备":done?"完成":Routine.labels[x.type];
         if(bottomText.length()>9)bottomText=bottomText.substring(0,8)+"…";
+        if(introducing){topText=plan.name;bottomText="即将开始";digits=clock(total);}
         play.setText(running?"Ⅱ\n暂停":!started?"▶\n开始":done?"▶\n重来":"▶\n继续");
         dial.setContentDescription(topText+" "+digits+" "+bottomText);dial.invalidate();
     }
     void pause(){
-        elapsed=position();running=false;h.removeCallbacks(tick);quiet();
+        elapsed=position();introducing=false;h.removeCallbacks(beginAfterIntro);running=false;h.removeCallbacks(tick);quiet();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     void reset(){pause();elapsed=0;started=false;announced=second=-1;}
     void resumeTimer(){
         if(elapsed>=total*1000)reset();
+        boolean firstStart=!started;
         since=SystemClock.elapsedRealtime();running=started=true;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);tick.run();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(firstStart && db.getBoolean("voice",true)){
+            introducing=true;
+            introStart=since;
+            say(plan.name);
+            h.postDelayed(beginAfterIntro,100);
+        }else tick.run();
     }
+    final Runnable beginAfterIntro=new Runnable(){
+        public void run(){
+            if(!running||!introducing)return;
+            long waited=SystemClock.elapsedRealtime()-introStart;
+            boolean busy=clip!=null||offlinePlaying()||(pending!=null&&waited<2500);
+            try{busy|=ready&&tts.isSpeaking();}catch(RuntimeException ignored){}
+            if(busy && waited<20000){h.postDelayed(this,60);return;}
+            introducing=false;
+            since=SystemClock.elapsedRealtime();
+            tick.run();
+        }
+    };
     final Runnable tick=new Runnable(){
         public void run(){
             long sec=position()/1000;
