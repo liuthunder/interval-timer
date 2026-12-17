@@ -38,6 +38,10 @@ class Routine {
         }
         return n;
     }
+    static int countdown(Position x,long second,int count){
+        long left=x.end-second;
+        return left>0 && left<=count && left<x.duration ? (int)left : 0;
+    }
     Position at(long t){
         int last=last();long base=0;
         for(int i=0;i<=last;i++){

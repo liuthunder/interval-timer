@@ -270,12 +270,25 @@ public class MainActivity extends Activity {
         sw.setOnCheckedChangeListener((v,on)->{db.edit().putBoolean("voice",on).apply();if(!on)quiet();});
         option(c,"声音音调","pitch",new String[]{"标准","低","高"});
         option(c,"每秒提示音","tick",new String[]{"关","滴答","木鱼","水滴"});
+        LinearLayout countdown=line(c,false,60);
+        left(countdown,"结束倒计时");
+        int count=db.getInt("countdown",3);
+        action(countdown,count==0?"0 秒（关闭）  ›":count+" 秒  ›",green,()->{
+            NumberPicker picker=new NumberPicker(this);
+            picker.setMinValue(0);picker.setMaxValue(10);picker.setValue(count);
+            picker.setWrapSelectorWheel(false);
+            new AlertDialog.Builder(this).setTitle("倒计时秒数（0 为关闭）").setView(picker)
+                .setNegativeButton("取消",null).setPositiveButton("确定",(d,k)->{
+                    picker.clearFocus();
+                    db.edit().putInt("countdown",picker.getValue()).apply();show(0);
+                }).show();
+        });
         action(c,"试听中文播报",green,()->{
             if(!sw.isChecked())sw.setChecked(true);
-            say("还有三秒，下一步，抱腿");
+            say("抱腿十秒，休息五秒");
         });
         action(card(),"恢复默认设置",ink,()->ask("恢复声音和振动设置？不会删除计划。",()->{
-            db.edit().remove("voice").remove("tick").remove("pitch").remove("buzz").apply();show(0);
+            db.edit().remove("voice").remove("tick").remove("pitch").remove("countdown").remove("buzz").apply();show(0);
         }));
         txt(body,"计划和设置仅保存在本机",14,gray);
     }
@@ -285,27 +298,40 @@ public class MainActivity extends Activity {
     long requested;
     ToneGenerator generator;
     MediaPlayer clip;
-    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","最后三秒","还有三秒，下一步，抱腿","五点支撑","抬腿","近小燕"};
+    static final String[] cues={"准备","锻炼","休息","组间休息","阶段间休息","抱腿","热身","开合跳","训练","训练完成","五点支撑","抬腿","近小燕"};
     void stopClip(){
         if(clip!=null){clip.release();clip=null;}
     }
-    boolean local(String text){
-        boolean next=text.startsWith("下一步，");
-        String word=next?text.substring(4):text.replaceFirst("，[0-9]+秒$","");
-        int i=Arrays.asList(cues).indexOf(word);
-        if(i<0)return false;
-        quiet();
+    boolean playFile(String file,String following){
+        stopClip();
         try{
-            int id=getResources().getIdentifier("cue"+(i+(next?cues.length:0)),"raw",getPackageName());
+            int id=getResources().getIdentifier(file,"raw",getPackageName());
             clip=MediaPlayer.create(this,id);
             if(clip==null)return false;
             int pitch=db.getInt("pitch",0);
             if(pitch!=0)clip.setPlaybackParams(new PlaybackParams().setPitch(pitch==1?.82f:1.16f));
-            clip.setOnCompletionListener(player->{if(player==clip)stopClip();});
+            clip.setOnCompletionListener(player->{
+                if(player!=clip)return;
+                stopClip();
+                if(following!=null)playFile(following,null);
+            });
             clip.start();
-            android.util.Log.i("TimerAudio","Local cue "+i+" playing="+clip.isPlaying());
+            android.util.Log.i("TimerAudio",file+" playing="+clip.isPlaying());
             return true;
         }catch(RuntimeException e){stopClip();return false;}
+    }
+    boolean local(String text){
+        quiet();
+        if(text.equals("抱腿十秒，休息五秒"))return playFile("preview",null);
+        if(text.matches("[1-9]|10"))return playFile("count"+text,null);
+        int split=text.lastIndexOf("，");
+        String word=split<0?text:text.substring(0,split);
+        int i=Arrays.asList(cues).indexOf(word);
+        if(i<0)return false;
+        if(split<0)return playFile("word"+i,null);
+        String duration=text.substring(split+1,text.length()-1);
+        if(!duration.matches("[1-9]|[1-5][0-9]|60"))return false;
+        return playFile("word"+i,"duration"+duration);
     }
     void quiet(){
         stopClip();
@@ -323,8 +349,8 @@ public class MainActivity extends Activity {
                     if(isDestroyed()||tts==null)return;
                     try{ready=result==TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE)>=0;}
                     catch(RuntimeException ex){ready=false;}
-                    if(!ready){local("锻炼");msg("自定义语音不可用，已使用本地提示");return;}
-                    if(pending!=null&&SystemClock.elapsedRealtime()-requested<4000)speak();
+                    if(!ready){if(pending!=null)local("锻炼");msg("自定义语音不可用，已使用本地提示");return;}
+                    if(pending!=null&&SystemClock.elapsedRealtime()-requested<2500)speak();
                 }));
             }catch(RuntimeException ex){msg("语音服务不可用");}
         }else if(ready)speak();else local("锻炼");
@@ -445,13 +471,12 @@ public class MainActivity extends Activity {
             if(announced!=x.end){
                 announced=x.end;buzz();say(x.title()+"，"+(x.end-sec)+"秒");
             }else if(second!=sec){
-                tone();
-                if(x.end-sec==3&&x.duration>=5){
-                    Position next=plan.at(x.end);
-                    say(next==null?"最后三秒":"下一步，"+next.title());
-                }
+                int number=Routine.countdown(x,sec,db.getInt("countdown",3));
+                if(number>0 && db.getBoolean("voice",true))say(""+number);
+                else tone();
             }
-            second=sec;drawTimer();h.postDelayed(this,150);
+            if(second!=sec)drawTimer();
+            second=sec;h.postDelayed(this,Math.min(120,1000-position()%1000));
         }
     };
     @Override protected void onDestroy(){
