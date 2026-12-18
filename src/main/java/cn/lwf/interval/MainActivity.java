@@ -408,7 +408,52 @@ public class MainActivity extends Activity {
         action(card(),"恢复默认设置",ink,()->ask("恢复声音和振动设置？不会删除计划。",()->{
             db.edit().remove("voice").remove("tick").remove("pitch").remove("countdown").remove("buzz").apply();show(0);
         }));
+        LinearLayout bg=card();
+        LinearLayout bgRow=line(bg,false,56);left(bgRow,"后台运行");
+        Switch bgSw=new Switch(this);bgSw.setChecked(bgEnabled());bgRow.addView(bgSw);
+        bgSw.setOnCheckedChangeListener((v,on)->{
+            db.edit().putBoolean("bg",on).apply();
+            if(on){msg("已开启后台运行");if(running)keepAlive();}
+            else{TimerService.stop(this);msg("已关闭：锁屏或切到其他应用时计时会暂停");}
+        });
+        TextView note=txt(bg,"开启后锁屏、切到其他应用也能继续计时和语音提示；训练期间通知栏会显示一条常驻通知。",14,gray);
+        note.setGravity(Gravity.START);note.setPadding(dp(6),dp(2),dp(6),dp(6));
+        action(bg,"通知权限："+(notifyAllowed()?"已允许":"未允许")+"  ›",notifyAllowed()?ink:green,()->{
+            if(!notifyAllowed() && Build.VERSION.SDK_INT>=33)
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},9);
+            else openNotificationSettings();
+        });
+        action(bg,"电池优化 / 自启动  ›",ink,()->openBatterySettings());
+        TextView note2=txt(bg,"部分手机（华为、小米、OPPO 等）还需在系统里允许本应用「后台活动 / 自启动 / 忽略电池优化」，否则深度休眠时仍可能被系统结束。",14,gray);
+        note2.setGravity(Gravity.START);note2.setPadding(dp(6),dp(2),dp(6),dp(6));
         txt(body,"计划和设置仅保存在本机",14,gray);
+    }
+    boolean bgEnabled(){return db.getBoolean("bg",true);}
+    boolean notifyAllowed(){
+        return Build.VERSION.SDK_INT<33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                ==android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+    void openNotificationSettings(){
+        try{
+            Intent i;
+            if(Build.VERSION.SDK_INT>=26)
+                i=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
+            else
+                i=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:"+getPackageName()));
+            startActivity(i);
+        }catch(RuntimeException e){msg("无法打开系统设置");}
+    }
+    void openBatterySettings(){
+        try{
+            startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        }catch(RuntimeException e){
+            try{
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:"+getPackageName())));
+            }catch(RuntimeException e2){msg("无法打开系统设置");}
+        }
     }
     TextToSpeech tts;
     boolean ready;
@@ -640,6 +685,32 @@ public class MainActivity extends Activity {
     void pause(){
         elapsed=position();introducing=false;h.removeCallbacks(beginAfterIntro);running=false;h.removeCallbacks(tick);quiet();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        TimerService.stop(this);
+    }
+    void keepAlive(){
+        if(!bgEnabled()){
+            if(!db.getBoolean("bgWarned",false)){
+                db.edit().putBoolean("bgWarned",true).apply();
+                msg("后台运行已关闭：锁屏或切到其他应用时计时会暂停，可在「设置 → 后台运行」开启");
+            }
+            return;
+        }
+        if(!notifyAllowed()){
+            if(!db.getBoolean("bgAsked",false)){
+                db.edit().putBoolean("bgAsked",true).apply();
+                new AlertDialog.Builder(this).setTitle("开启后台运行")
+                    .setMessage("锁屏或切到其他应用后继续计时和语音提示，需要一条常驻通知（显示当前阶段和剩余时间）。\n\n请在下一步的系统弹窗里选择「允许」。")
+                    .setNegativeButton("暂不开启",(a,b)->TimerService.start(this))
+                    .setPositiveButton("允许通知",(a,b)->{
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},9);
+                        TimerService.start(this);
+                    }).show();
+                return;
+            }
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},9);
+            msg("通知未允许：计时仍会继续，但锁屏后看不到进度通知");
+        }
+        TimerService.start(this);
     }
     void reset(){pause();elapsed=0;started=false;announced=second=-1;}
     void resumeTimer(){
@@ -647,6 +718,7 @@ public class MainActivity extends Activity {
         boolean firstStart=!started;
         since=SystemClock.elapsedRealtime();running=started=true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        keepAlive();
         if(firstStart && db.getBoolean("voice",true)){
             introducing=true;
             introStart=since;
@@ -679,7 +751,11 @@ public class MainActivity extends Activity {
                 else tone();
             }
             if(second!=sec)drawTimer();
-            second=sec;h.postDelayed(this,Math.min(120,1000-position()%1000));
+            second=sec;
+            TimerService.update(MainActivity.this,plan.name,
+                (x.stageIndex+1)+" "+plan.stageTitle(x)+" · "+Routine.labels[x.type]+" · 剩余 "+clock(x.end-sec),
+                (int)Math.min(sec,total),(int)total);
+            h.postDelayed(this,Math.min(120,1000-position()%1000));
         }
     };
     @Override protected void onDestroy(){
