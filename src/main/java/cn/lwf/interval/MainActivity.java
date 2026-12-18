@@ -104,10 +104,12 @@ public class MainActivity extends Activity {
             for(int i=0;i<a.length();i++)plans.add(decode(a.getJSONArray(i)));
         }catch(JSONException e){msg("本地计划读取失败");}
         if(plans.isEmpty()){
+            // 默认配置：真机上的「平躺练腰」计划，首次安装即可直接开练
+            plans.add(Defaults.flatBack());
             plans.add(new Routine("示例-单阶段",new Stage("训练",5,30,10,8,1,0,0)));
             plans.add(new Routine("示例-多阶段",new Stage("热身",5,20,0,1,1,0,10),
                 new Stage("开合跳",0,30,10,4,2,30,0)));
-            plans.add(sample("抱腿"));selected=2;
+            selected=0;
             if(db.contains("v0")){
                 int[] v={5,30,10,8,1,30,0};
                 for(int i=0;i<6;i++)v[i]=db.getInt("v"+i,v[i]);
